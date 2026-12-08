@@ -222,7 +222,7 @@ export const AISanityCheckModal: React.FC<AISanityCheckModalProps> = ({
     // -------------------------------------------------------------------------
     // 3. MASONRY AUDIT: Brick Masonry vs Plastering & Lintels
     // -------------------------------------------------------------------------
-    const masonryItems = findItems('masonry_wall', /ก่ออิฐ|อิฐมวลเบา|อิฐมอญ|อิฐบล็อก/i);
+    const masonryItems = findItems('masonry_wall', /ก่ออิฐ|อิฐมวลเบา|อิฐมอญ|อิฐบล็อก|คอนกรีตบล็อก/i);
     const masonryM2 = masonryItems.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0);
 
     const plasterItems = findItems('masonry_wall', /ฉาบปูน|ปูนฉาบ|ฉาบผิว/i);
@@ -502,15 +502,15 @@ export const AISanityCheckModal: React.FC<AISanityCheckModalProps> = ({
       updated.push(newStirrupItem, newWireItem);
     } else if (issue.fixActionType === 'add_plaster') {
       // Find masonry area
-      const masonryItems = updated.filter(i => i.category === 'masonry_wall' && /ก่ออิฐ/i.test(i.name));
+      const masonryItems = updated.filter(i => i.category === 'masonry_wall' && /ก่ออิฐ|อิฐมวลเบา|อิฐมอญ|อิฐบล็อก|คอนกรีตบล็อก/i.test(i.name));
       const totalMasonryM2 = masonryItems.reduce((s, i) => s + (Number(i.quantity) || 0), 0);
       const estPlasterM2 = Math.round(totalMasonryM2 * 2);
 
       const newPlasterItem: BOQItem = {
         id: 'auto-plaster-' + Date.now(),
         category: 'masonry_wall',
-        name: 'งานฉาบปูนผิวผนัง 2 ด้าน (ฉาบปูนสำเร็จรูป หนา 1.5 ซม.)',
-        spec: 'ปูนฉาบผิวเรียบทั้งด้านในและด้านนอก พร้อมจับเซี้ยม-จับปุ่ม',
+        name: 'งานฉาบปูนผิวผนัง 2 ด้าน (หนา 1.5 ซม.)',
+        spec: 'ปูนฉาบผสมทรายละเอียด ฉาบเรียบทั้งด้านในและด้านนอก พร้อมจับเซี้ยม-จับปุ่ม',
         unit: 'ตร.ม.',
         quantity: estPlasterM2,
         materialUnitPrice: 95,
@@ -535,7 +535,7 @@ export const AISanityCheckModal: React.FC<AISanityCheckModalProps> = ({
         return item;
       });
     } else if (issue.fixActionType === 'add_lintel') {
-      const masonryItems = updated.filter(i => i.category === 'masonry_wall' && /ก่ออิฐ/i.test(i.name));
+      const masonryItems = updated.filter(i => i.category === 'masonry_wall' && /ก่ออิฐ|อิฐมวลเบา|อิฐมอญ|อิฐบล็อก|คอนกรีตบล็อก/i.test(i.name));
       const totalMasonryM2 = masonryItems.reduce((s, i) => s + (Number(i.quantity) || 0), 0);
       const estLintelM = Math.max(20, Math.round(totalMasonryM2 * 0.4));
 

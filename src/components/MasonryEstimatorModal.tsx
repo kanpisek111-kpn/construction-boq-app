@@ -89,6 +89,131 @@ function getZonePerSqmPrices(zone: MasonryWallZone): { materialUnitPrice: number
     : { materialUnitPrice: 233, laborUnitPrice: 95 };
 }
 
+function parseZonesFromExistingBOQ(existingItems: BOQItem[]): { zones: MasonryWallZone[]; splitByZone: boolean } {
+  const brickItems = existingItems.filter(item => {
+    const n = item.name.toLowerCase();
+    const isPlasterOrLintel = n.includes('ฉาบ') || n.includes('เสาเอ็น') || n.includes('ทับหลัง');
+    const isBrick =
+      n.includes('ก่ออิฐ') ||
+      n.includes('ก่อผนัง') ||
+      n.includes('มวลเบา') ||
+      n.includes('aac') ||
+      n.includes('อิฐแดง') ||
+      n.includes('อิฐมอญ') ||
+      n.includes('อิฐบล็อก') ||
+      n.includes('คอนกรีตบล็อก');
+    return !isPlasterOrLintel && isBrick && (Number(item.quantity) || 0) > 0;
+  });
+
+  if (brickItems.length === 0) {
+    return { zones: [], splitByZone: true };
+  }
+
+  const plasterItems = existingItems.filter(i => i.name.toLowerCase().includes('ฉาบ') && (Number(i.quantity) || 0) > 0);
+  const lintelItems = existingItems.filter(
+    i => (i.name.toLowerCase().includes('เสาเอ็น') || i.name.toLowerCase().includes('ทับหลัง')) && (Number(i.quantity) || 0) > 0
+  );
+
+  const extractTag = (name: string): string | null => {
+    const match = name.match(/—\s*\[([^\]]+)\]/);
+    return match ? match[1].trim() : null;
+  };
+
+  const hasCombinedSupport =
+    brickItems.length > 1 &&
+    (plasterItems.some(i => i.name.includes('รวมทุกโซน')) || lintelItems.some(i => i.name.includes('รวมทุกโซน')));
+
+  const zones: MasonryWallZone[] = brickItems.map((item, idx) => {
+    const nameLower = item.name.toLowerCase();
+    const combinedText = `${nameLower} ${item.spec.toLowerCase()}`;
+    const tag = extractTag(item.name);
+    const area = Math.round((Number(item.quantity) || 0) * 10) / 10;
+
+    let brickType: WallMasonryType = 'aac_block';
+    let wallThicknessCm = 7.5;
+    if (nameLower.includes('มวลเบา') || nameLower.includes('aac')) {
+      brickType = 'aac_block';
+      wallThicknessCm = combinedText.includes('10') ? 10.0 : 7.5;
+    } else if (nameLower.includes('อิฐแดง') || nameLower.includes('อิฐมอญ')) {
+      brickType = 'red_brick';
+      wallThicknessCm =
+        combinedText.includes('2 ชั้น') || combinedText.includes('เต็มแผ่น') || combinedText.includes('15')
+          ? 15.0
+          : 7.0;
+    } else {
+      brickType = 'concrete_block';
+      wallThicknessCm = combinedText.includes('9') ? 9.0 : 7.0;
+    }
+
+    const matchedPlaster =
+      (tag ? plasterItems.find(p => extractTag(p.name) === tag) : undefined) ||
+      (brickItems.length === 1 ? plasterItems[0] : plasterItems.find(p => !extractTag(p.name)));
+
+    let plasterSides: 0 | 1 | 2 = 0;
+    let plasterType: 'site_mix' | 'premixed' = 'site_mix';
+    if (matchedPlaster) {
+      const pName = matchedPlaster.name.toLowerCase();
+      const pSpec = matchedPlaster.spec.toLowerCase();
+      if (pName.includes('ด้านเดียว') || pName.includes('1 ด้าน')) {
+        plasterSides = 1;
+      } else if (pName.includes('2 ด้าน')) {
+        plasterSides = 2;
+      } else {
+        plasterSides = (Number(matchedPlaster.quantity) || 0) <= area * 1.25 ? 1 : 2;
+      }
+      const isPremixed =
+        pName.includes('สำเร็จรูป') ||
+        pName.includes('มอร์ตาร์') ||
+        pSpec.includes('ไม่ต้องใช้ทราย');
+      plasterType = isPremixed ? 'premixed' : 'site_mix';
+    }
+
+    const matchedLintel =
+      (tag ? lintelItems.find(l => extractTag(l.name) === tag) : undefined) ||
+      (brickItems.length === 1 ? lintelItems[0] : lintelItems.find(l => !extractTag(l.name)));
+
+    let includeLintel = false;
+    let openingsCount = 0;
+    if (matchedLintel) {
+      includeLintel = true;
+      const openMatch = matchedLintel.name.match(/รอบวงกบ\s*(\d+)\s*ช่อง/);
+      if (openMatch) {
+        const parsedOpenings = parseInt(openMatch[1], 10);
+        openingsCount =
+          matchedLintel.name.includes('รวมทุกโซน') && brickItems.length > 1
+            ? Math.max(1, Math.round(parsedOpenings / brickItems.length))
+            : parsedOpenings;
+      } else {
+        openingsCount = Math.max(1, Math.round(area / 18));
+      }
+    }
+
+    const fallbackName =
+      brickItems.length === 1
+        ? 'ผนังหลักทั้งหลัง'
+        : brickType === 'red_brick'
+        ? `ผนังอิฐแดง โซน ${idx + 1}`
+        : brickType === 'concrete_block'
+        ? `ผนังอิฐบล็อก โซน ${idx + 1}`
+        : `ผนังอิฐมวลเบา โซน ${idx + 1}`;
+
+    return {
+      id: createZoneId(),
+      zoneName: tag || fallbackName,
+      brickType,
+      wallAreaSqm: area,
+      openingsCount,
+      avgOpeningWidthM: 1.2,
+      wallThicknessCm,
+      plasterSides,
+      plasterType,
+      includeLintel
+    };
+  });
+
+  return { zones, splitByZone: !hasCombinedSupport };
+}
+
 export const MasonryEstimatorModal: React.FC<MasonryEstimatorModalProps> = ({
   isOpen,
   onClose,
@@ -146,22 +271,23 @@ export const MasonryEstimatorModal: React.FC<MasonryEstimatorModalProps> = ({
   const [splitSupportByZone, setSplitSupportByZone] = useState<boolean>(true);
   const wasOpenRef = useRef<boolean>(false);
 
+  // Sync zones from existing BOQ items when modal opens so users can edit previously saved zones
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
-      setZones(prev => {
-        if (prev.length === 1 && prev[0].zoneName === 'ผนังหลักทั้งหลัง') {
-          const refreshed = [{ ...prev[0], wallAreaSqm: defaultTotalWallArea }];
-          setActiveZoneId(refreshed[0].id);
-          return refreshed;
-        }
-        if (!prev.some(z => z.id === activeZoneId) && prev[0]) {
-          setActiveZoneId(prev[0].id);
-        }
-        return prev;
-      });
+      const parsed = parseZonesFromExistingBOQ(existingMasonryItems);
+      if (parsed.zones.length > 0) {
+        setZones(parsed.zones);
+        setActiveZoneId(parsed.zones[0].id);
+        setSplitSupportByZone(parsed.splitByZone);
+      } else {
+        const defaults = buildSingleDefaultZones(defaultTotalWallArea);
+        setZones(defaults);
+        setActiveZoneId(defaults[0].id);
+        setSplitSupportByZone(true);
+      }
     }
     wasOpenRef.current = isOpen;
-  }, [isOpen, defaultTotalWallArea, activeZoneId]);
+  }, [isOpen, defaultTotalWallArea, existingMasonryItems]);
 
   const activeZone = useMemo(
     () => zones.find(z => z.id === activeZoneId) || zones[0],
@@ -455,21 +581,59 @@ export const MasonryEstimatorModal: React.FC<MasonryEstimatorModalProps> = ({
       }
 
       if (totals.totalPlasterAreaSqm > 0) {
-        const allPremixed = totals.totalPlasterFineSandCuM === 0;
-        newItems.push({
-          id: `wall-plaster-all-${timestamp}`,
-          category: 'masonry_wall',
-          name: allPremixed ? `งานฉาบปูนสำเร็จรูป มอร์ตาร์ รวมทุกโซน` : `งานฉาบปูนผิวผนัง รวมทุกโซน`,
-          spec: allPremixed
-            ? `พื้นที่ฉาบรวม ${totals.totalPlasterAreaSqm} ตร.ม. (ปูนฉาบสำเร็จรูป ${totals.totalPlasterBags50kg} กระสอบ ไม่ต้องใช้ทราย หนา 1.5 ซม.)`
-            : `พื้นที่ฉาบรวม ${totals.totalPlasterAreaSqm} ตร.ม. (ปูนฉาบ ${totals.totalPlasterBags50kg} กระสอบ + ทรายละเอียด ${totals.totalPlasterFineSandCuM} คิว หนา 1.5 ซม.)`,
-          quantity: totals.totalPlasterAreaSqm,
-          unit: 'ตร.ม.',
-          materialUnitPrice: 90,
-          laborUnitPrice: 95,
-          wastePercent: 5,
-          basePerSqm: totals.totalPlasterAreaSqm / safeHouseArea
+        let siteMixArea = 0;
+        let siteMixBags = 0;
+        let siteMixFineSand = 0;
+        let premixedArea = 0;
+        let premixedBags = 0;
+
+        zoneCalculations.forEach(({ zone, calc }) => {
+          const pArea = Math.max(0, Number(zone.wallAreaSqm) || 0) * Math.max(0, zone.plasterSides);
+          if (pArea <= 0) return;
+          if (zone.plasterType === 'premixed') {
+            premixedArea += pArea;
+            premixedBags += calc.plasterBags50kg;
+          } else {
+            siteMixArea += pArea;
+            siteMixBags += calc.plasterBags50kg;
+            siteMixFineSand += calc.plasterFineSandCuM || 0;
+          }
         });
+
+        siteMixArea = Math.round(siteMixArea * 10) / 10;
+        siteMixFineSand = Math.round(siteMixFineSand * 100) / 100;
+        premixedArea = Math.round(premixedArea * 10) / 10;
+        const hasBothTypes = siteMixArea > 0 && premixedArea > 0;
+
+        if (siteMixArea > 0) {
+          newItems.push({
+            id: `wall-plaster-all-sitemix-${timestamp}`,
+            category: 'masonry_wall',
+            name: hasBothTypes ? `งานฉาบปูนผิวผนัง (ผสมทรายละเอียด) รวมโซน` : `งานฉาบปูนผิวผนัง รวมทุกโซน`,
+            spec: `พื้นที่ฉาบรวม ${siteMixArea} ตร.ม. (ปูนฉาบ ${siteMixBags} กระสอบ + ทรายละเอียด ${siteMixFineSand} คิว หนา 1.5 ซม.)`,
+            quantity: siteMixArea,
+            unit: 'ตร.ม.',
+            materialUnitPrice: 90,
+            laborUnitPrice: 95,
+            wastePercent: 5,
+            basePerSqm: siteMixArea / safeHouseArea
+          });
+        }
+
+        if (premixedArea > 0) {
+          newItems.push({
+            id: `wall-plaster-all-premixed-${timestamp}`,
+            category: 'masonry_wall',
+            name: hasBothTypes ? `งานฉาบปูนสำเร็จรูป มอร์ตาร์ รวมโซน` : `งานฉาบปูนสำเร็จรูป มอร์ตาร์ รวมทุกโซน`,
+            spec: `พื้นที่ฉาบรวม ${premixedArea} ตร.ม. (ปูนฉาบสำเร็จรูป ${premixedBags} กระสอบ ไม่ต้องใช้ทราย หนา 1.5 ซม.)`,
+            quantity: premixedArea,
+            unit: 'ตร.ม.',
+            materialUnitPrice: 90,
+            laborUnitPrice: 95,
+            wastePercent: 5,
+            basePerSqm: premixedArea / safeHouseArea
+          });
+        }
       }
     }
 
