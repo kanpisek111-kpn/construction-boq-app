@@ -23,6 +23,7 @@ const GROUP_LABELS: Record<string, { label: string; icon: string }> = {
   masonry_brick: { label: 'อิฐมอญ/บล็อก/มวลเบา & ปูนก่อ-ปูนฉาบ', icon: 'layers' },
   roof_finishes: { label: 'แผ่นหลังคา เมทัลชีท ฉนวน & สกรูยึด', icon: 'roofing' },
   tiles_finishes: { label: 'กระเบื้อง ปูนกาว ยาแนว ยิปซัม & สีทา', icon: 'grid_view' },
+  decorations: { label: 'งานตกแต่ง บัวพื้น บัวปูน หินกาบ & ระแนง', icon: 'palette' },
   doors_windows: { label: 'ชุดประตู วงกบ บานพับ & อลูมิเนียม', icon: 'meeting_room' },
   mep_fixtures: { label: 'ท่อประปา สายไฟ สุขภัณฑ์ & ถังบำบัด', icon: 'plumbing' },
   external_civil: { label: 'งานรั้ว บล็อกปูพื้น โรงรถ & ท่อระบายน้ำ คสล.', icon: 'fence' },

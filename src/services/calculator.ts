@@ -501,6 +501,7 @@ export function generateSiteMaterialsProcurementList(
     const wastePercent = typeof item.wastePercent === 'number' ? item.wastePercent : 0;
     const wasteMult = 1 + (wastePercent / 100);
     const exactOrderQty = item.quantity * wasteMult;
+    if (exactOrderQty <= 0) return;
     const calculatedOrderQty = Math.round(exactOrderQty * 10) / 10;
     const lineTotal = Math.round(exactOrderQty * item.materialUnitPrice);
 
@@ -536,31 +537,8 @@ export function generateSiteMaterialsProcurementList(
         return;
       }
 
-      // หากเป็นวัสดุมุงหลังคา (แผ่นกระเบื้อง หรือ เมทัลชีท)
-      if (nameLower.includes('กระเบื้อง') || nameLower.includes('เมทัลชีท') || nameLower.includes('หลังคา') || item.unit === 'แผ่น') {
-        const orderPieces = Math.ceil(exactOrderQty);
-        materials.push({
-          id: `mat-proc-${item.id}`,
-          materialGroup: 'roof_finishes',
-          name: item.name,
-          spec: item.spec,
-          netQuantity: item.quantity,
-          wastePercent,
-          orderQuantity: orderPieces,
-          unit: item.unit,
-          unitPriceEstimate: item.materialUnitPrice,
-          totalEstimatedCost: lineTotal,
-          priorityPhase,
-          milestoneNumber,
-          milestoneTitle,
-          boqCategory: item.category,
-          packageNote: 'ตรวจสอบเฉดสีและ LOT เดียวกัน พร้อมอุปกรณ์ยึดและครอบ'
-        });
-        return;
-      }
-
-      // หากเป็นเหล็กเหมาเป็น กิโลกรัม (กก.) จาก Wizard
-      if (item.unit === 'กก.') {
+      // หากเป็นเหล็กเหมาเป็น กิโลกรัม (กก.) จาก Wizard / BOQ มาตรฐาน (ต้องเช็กก่อน 'หลังคา')
+      if (item.unit === 'กก.' || item.unit === 'กิโลกรัม') {
         const totalKg = exactOrderQty;
         const cBars = Math.ceil((totalKg * 0.60) / 24.3);
         const boxBars = Math.ceil((totalKg * 0.25) / 30.5);
@@ -583,6 +561,29 @@ export function generateSiteMaterialsProcurementList(
           milestoneTitle,
           boqCategory: item.category,
           packageNote: 'สั่งเหล็ก มอก. ยาว 6.00 ม. เข้าหน้างานพร้อมสีกันสนิม 2 ถัง'
+        });
+        return;
+      }
+
+      // หากเป็นวัสดุมุงหลังคา (แผ่นกระเบื้อง หรือ เมทัลชีท)
+      if (nameLower.includes('กระเบื้อง') || nameLower.includes('เมทัลชีท') || nameLower.includes('หลังคา') || item.unit === 'แผ่น') {
+        const orderPieces = Math.ceil(exactOrderQty);
+        materials.push({
+          id: `mat-proc-${item.id}`,
+          materialGroup: 'roof_finishes',
+          name: item.name,
+          spec: item.spec,
+          netQuantity: item.quantity,
+          wastePercent,
+          orderQuantity: orderPieces,
+          unit: item.unit,
+          unitPriceEstimate: item.materialUnitPrice,
+          totalEstimatedCost: lineTotal,
+          priorityPhase,
+          milestoneNumber,
+          milestoneTitle,
+          boqCategory: item.category,
+          packageNote: 'ตรวจสอบเฉดสีและ LOT เดียวกัน พร้อมอุปกรณ์ยึดและครอบ'
         });
         return;
       }
@@ -1012,40 +1013,27 @@ export function generateSiteMaterialsProcurementList(
     }
 
     if (item.category === 'electrical') {
-      if (nameLower.includes('สายไฟ') || nameLower.includes('thw') || nameLower.includes('vaf') || nameLower.includes('nyy')) {
-        const coils100m = Math.ceil(exactOrderQty / 100);
-        materials.push({
-          id: `mat-proc-wire-${item.id}-${index}`,
-          materialGroup: 'mep_fixtures',
-          name: item.name,
-          spec: `${item.spec} (ความยาว ${Math.round(item.quantity)} ม. + เผื่อเลี้ยว ${wastePercent}% = ${Math.round(exactOrderQty)} ม. ~ สั่ง ${coils100m} ขด)`,
-          netQuantity: Math.round(item.quantity),
-          wastePercent,
-          orderQuantity: coils100m,
-          unit: 'ขด (ม้วนละ 100 ม.)',
-          unitPriceEstimate: Math.round(item.materialUnitPrice * 100),
-          totalEstimatedCost: lineTotal,
-          priorityPhase,
-          milestoneNumber,
-          milestoneTitle,
-          boqCategory: item.category,
-          packageNote: 'สั่งเป็นขด 100 ม. แบรนด์มาตรฐาน มอก. 11-2553 ร้อยท่อก่อนฉาบปูน'
-        });
-        return;
-      }
+      // 1) ท่อร้อยสายไฟ (ต้องเช็กก่อน 'สายไฟ' เพราะคำว่า 'ท่อร้อยสายไฟ' มีคำว่า 'สายไฟ' อยู่ด้วย)
+      if ((nameLower.includes('ท่อร้อยสาย') || nameLower.includes('conduit') || (nameLower.includes('upvc') && nameLower.includes('ท่อ'))) && item.unit !== 'จุด') {
+        const isMeterUnit = item.unit === 'ม.' || item.unit === 'เมตร';
+        const isPipeUnit = item.unit === 'ท่อน' || item.unit === 'เส้น';
+        const pipes = isMeterUnit ? Math.ceil(exactOrderQty / 2.92) : Math.ceil(exactOrderQty);
+        const unitLabel = (isMeterUnit || isPipeUnit) ? 'ท่อน (ยาว 2.92 ม.)' : item.unit;
+        const unitPriceEst = isMeterUnit ? Math.round(item.materialUnitPrice * 2.92) : item.materialUnitPrice;
+        const pipeSpec = isMeterUnit
+          ? `${item.spec} (ความยาว ${Math.round(item.quantity)} ม. + เผื่อ ${wastePercent}% = ${Math.round(exactOrderQty)} ม. ~ สั่ง ${pipes} ท่อน @ 2.92 ม.)`
+          : item.spec;
 
-      if (nameLower.includes('ท่อร้อยสาย') || nameLower.includes('conduit') || nameLower.includes('upvc')) {
-        const pipes = Math.ceil(exactOrderQty);
         materials.push({
           id: `mat-proc-conduit-${item.id}-${index}`,
           materialGroup: 'mep_fixtures',
           name: item.name,
-          spec: item.spec,
+          spec: pipeSpec,
           netQuantity: item.quantity,
           wastePercent,
           orderQuantity: pipes,
-          unit: 'ท่อน (ยาว 2.92 ม.)',
-          unitPriceEstimate: item.materialUnitPrice,
+          unit: unitLabel,
+          unitPriceEstimate: unitPriceEst,
           totalEstimatedCost: lineTotal,
           priorityPhase,
           milestoneNumber,
@@ -1056,7 +1044,57 @@ export function generateSiteMaterialsProcurementList(
         return;
       }
 
-      if (nameLower.includes('ตู้คอนซูเมอร์') || nameLower.includes('ตู้ควบคุม') || nameLower.includes('เบรกเกอร์')) {
+      // 2) สายไฟ (แปลงเป็นขด 100 ม. เฉพาะเมื่อหน่วย BOQ เป็นเมตร)
+      if (nameLower.includes('สายไฟ') || nameLower.includes('thw') || nameLower.includes('vaf') || nameLower.includes('nyy')) {
+        const isMeterUnit = item.unit === 'ม.' || item.unit === 'เมตร';
+        const isCoilUnit = item.unit === 'ขด' || item.unit === 'ม้วน';
+
+        if (isMeterUnit) {
+          const coils100m = Math.ceil(exactOrderQty / 100);
+          materials.push({
+            id: `mat-proc-wire-${item.id}-${index}`,
+            materialGroup: 'mep_fixtures',
+            name: item.name,
+            spec: `${item.spec} (ความยาว ${Math.round(item.quantity)} ม. + เผื่อเลี้ยว ${wastePercent}% = ${Math.round(exactOrderQty)} ม. ~ สั่ง ${coils100m} ขด)`,
+            netQuantity: Math.round(item.quantity),
+            wastePercent,
+            orderQuantity: coils100m,
+            unit: 'ขด (ม้วนละ 100 ม.)',
+            unitPriceEstimate: Math.round(item.materialUnitPrice * 100),
+            totalEstimatedCost: lineTotal,
+            priorityPhase,
+            milestoneNumber,
+            milestoneTitle,
+            boqCategory: item.category,
+            packageNote: 'สั่งเป็นขด 100 ม. แบรนด์มาตรฐาน มอก. 11-2553 ร้อยท่อก่อนฉาบปูน'
+          });
+          return;
+        }
+
+        const orderQty = Math.ceil(exactOrderQty);
+        materials.push({
+          id: `mat-proc-wire-${item.id}-${index}`,
+          materialGroup: 'mep_fixtures',
+          name: item.name,
+          spec: item.spec,
+          netQuantity: item.quantity,
+          wastePercent,
+          orderQuantity: orderQty,
+          unit: isCoilUnit ? 'ขด (ม้วนละ 100 ม.)' : item.unit,
+          unitPriceEstimate: item.materialUnitPrice,
+          totalEstimatedCost: lineTotal,
+          priorityPhase,
+          milestoneNumber,
+          milestoneTitle,
+          boqCategory: item.category,
+          packageNote: isCoilUnit
+            ? 'สั่งเป็นขด 100 ม. แบรนด์มาตรฐาน มอก. 11-2553 ร้อยท่อก่อนฉาบปูน'
+            : 'เดินสายไฟมาตรฐาน มอก. 11-2553 ร้อยท่อก่อนฉาบปูนและทดสอบฉนวนก่อนจ่ายไฟ'
+        });
+        return;
+      }
+
+      if (nameLower.includes('ตู้คอนซูเมอร์') || nameLower.includes('ตู้ควบคุม') || nameLower.includes('เบรกเกอร์') || nameLower.includes('consumer')) {
         materials.push({
           id: `mat-proc-panel-${item.id}-${index}`,
           materialGroup: 'mep_fixtures',
@@ -1065,7 +1103,7 @@ export function generateSiteMaterialsProcurementList(
           netQuantity: item.quantity,
           wastePercent: 0,
           orderQuantity: Math.ceil(item.quantity),
-          unit: 'ชุด',
+          unit: item.unit || 'ชุด',
           unitPriceEstimate: item.materialUnitPrice,
           totalEstimatedCost: lineTotal,
           priorityPhase,
@@ -1077,7 +1115,7 @@ export function generateSiteMaterialsProcurementList(
         return;
       }
 
-      if (nameLower.includes('สวิตช์') || nameLower.includes('ปลั๊ก') || nameLower.includes('โคมไฟ') || nameLower.includes('เต้ารับ')) {
+      if (nameLower.includes('สวิตช์') || nameLower.includes('ปลั๊ก') || nameLower.includes('โคมไฟ') || nameLower.includes('เต้ารับ') || nameLower.includes('ดาวน์ไลท์') || nameLower.includes('หลักดิน') || nameLower.includes('กราวด์')) {
         materials.push({
           id: `mat-proc-elec-fixture-${item.id}-${index}`,
           materialGroup: 'mep_fixtures',
@@ -1100,28 +1138,8 @@ export function generateSiteMaterialsProcurementList(
     }
 
     if (item.category === 'sanitary') {
-      if (nameLower.includes('ท่อประปา') || nameLower.includes('ท่อน้ำทิ้ง') || specLower.includes('ppr') || specLower.includes('pvc')) {
-        materials.push({
-          id: `mat-proc-san-pipe-${item.id}-${index}`,
-          materialGroup: 'mep_fixtures',
-          name: 'ชุดท่อประปา PPR & ท่อน้ำทิ้ง-สิ่งปฏิกูล PVC ตราช้าง มอก.',
-          spec: `${item.spec} พร้อมข้อต่อ บอลวาล์ว น้ำยาประสานท่อ และกิ๊บรัดก้ามปู`,
-          netQuantity: 1,
-          wastePercent: 0,
-          orderQuantity: 1,
-          unit: 'ชุดงานระบบ',
-          unitPriceEstimate: item.materialUnitPrice,
-          totalEstimatedCost: lineTotal,
-          priorityPhase,
-          milestoneNumber,
-          milestoneTitle,
-          boqCategory: item.category,
-          packageNote: 'เดินท่อฝังผนังและใต้คานก่อนเทพื้นและฉาบปูน พร้อมทดสอบแรงดันน้ำก่อนปิดผิว'
-        });
-        return;
-      }
-
-      if (nameLower.includes('ถังบำบัด')) {
+      // 1) ถังบำบัด / ถังดักไขมัน / ถังเก็บน้ำ / ปั๊มน้ำ (เช็กก่อนท่อ)
+      if (nameLower.includes('ถังบำบัด') || nameLower.includes('ถังดักไขมัน') || nameLower.includes('ถังเก็บน้ำ') || nameLower.includes('ปั๊มน้ำ')) {
         materials.push({
           id: `mat-proc-san-septic-${item.id}-${index}`,
           materialGroup: 'mep_fixtures',
@@ -1130,19 +1148,35 @@ export function generateSiteMaterialsProcurementList(
           netQuantity: item.quantity,
           wastePercent: 0,
           orderQuantity: Math.ceil(item.quantity),
-          unit: 'ชุด',
+          unit: item.unit || 'ชุด',
           unitPriceEstimate: item.materialUnitPrice,
           totalEstimatedCost: lineTotal,
           priorityPhase,
           milestoneNumber,
           milestoneTitle,
           boqCategory: item.category,
-          packageNote: 'ขุดฝังดินพร้อมเทคอนกรีตรองก้นหลุมหนา 15 ซม. เติมน้ำเต็มถังทันทีก่อนกลบดิน'
+          packageNote: nameLower.includes('ถังบำบัด')
+            ? 'ขุดฝังดินพร้อมเทคอนกรีตรองก้นหลุมหนา 15 ซม. เติมน้ำเต็มถังทันทีก่อนกลบดิน'
+            : 'ติดตั้งบนฐานรองที่มั่นคงพร้อมวาล์วกันน้ำย้อนและทดสอบรั่วซึม'
         });
         return;
       }
 
-      if (nameLower.includes('สุขภัณฑ์')) {
+      // 2) สุขภัณฑ์และอุปกรณ์ห้องน้ำ (เช็กก่อนท่อ เพื่อไม่ให้ 'อ่างล้างหน้า...พร้อมท่อน้ำทิ้ง' โดนจับเป็นชุดท่อ)
+      if (
+        nameLower.includes('สุขภัณฑ์') ||
+        nameLower.includes('ชักโครก') ||
+        nameLower.includes('โถ') ||
+        nameLower.includes('อ่างล้างหน้า') ||
+        nameLower.includes('สายฉีด') ||
+        nameLower.includes('ฝักบัว') ||
+        nameLower.includes('เรนชาวเวอร์') ||
+        nameLower.includes('ฉากกั้น') ||
+        nameLower.includes('อุปกรณ์ห้องน้ำ') ||
+        nameLower.includes('ตะแกรง') ||
+        nameLower.includes('floor drain') ||
+        nameLower.includes('ก๊อก')
+      ) {
         materials.push({
           id: `mat-proc-san-fixtures-${item.id}-${index}`,
           materialGroup: 'mep_fixtures',
@@ -1151,7 +1185,7 @@ export function generateSiteMaterialsProcurementList(
           netQuantity: item.quantity,
           wastePercent: 0,
           orderQuantity: Math.ceil(item.quantity),
-          unit: item.unit || 'ห้อง',
+          unit: item.unit || 'ชุด',
           unitPriceEstimate: item.materialUnitPrice,
           totalEstimatedCost: lineTotal,
           priorityPhase,
@@ -1162,22 +1196,77 @@ export function generateSiteMaterialsProcurementList(
         });
         return;
       }
+
+      // 3) งานท่อประปา / ท่อน้ำทิ้ง / ท่อโสโครก / ข้อต่อ (คงหน่วยท่อน/ชิ้น/ห้องจริงตาม BOQ)
+      if (nameLower.includes('ท่อประปา') || nameLower.includes('ท่อน้ำ') || nameLower.includes('ท่อโสโครก') || nameLower.includes('ข้อต่อ') || specLower.includes('ppr') || specLower.includes('pvc')) {
+        const isPipeUnit = item.unit === 'ท่อน' || item.unit === 'เส้น';
+        const isMeterUnit = item.unit === 'ม.' || item.unit === 'เมตร';
+        const isLumpSum = item.unit === 'งานเหมา' || item.unit === 'งาน';
+
+        if (isPipeUnit || isMeterUnit) {
+          const pipes = isMeterUnit ? Math.ceil(exactOrderQty / 4) : Math.ceil(exactOrderQty);
+          const unitPriceEst = isMeterUnit ? Math.round(item.materialUnitPrice * 4) : item.materialUnitPrice;
+          materials.push({
+            id: `mat-proc-san-pipe-${item.id}-${index}`,
+            materialGroup: 'mep_fixtures',
+            name: item.name,
+            spec: isMeterUnit
+              ? `${item.spec} (ความยาว ${item.quantity} ม. ~ สั่ง ${pipes} ท่อน @ 4.00 ม.)`
+              : item.spec,
+            netQuantity: item.quantity,
+            wastePercent,
+            orderQuantity: pipes,
+            unit: 'ท่อน (ยาว 4.00 ม.)',
+            unitPriceEstimate: unitPriceEst,
+            totalEstimatedCost: lineTotal,
+            priorityPhase,
+            milestoneNumber,
+            milestoneTitle,
+            boqCategory: item.category,
+            packageNote: 'เดินท่อฝังผนังและใต้คานก่อนเทพื้นและฉาบปูน พร้อมทดสอบแรงดันน้ำก่อนปิดผิว'
+          });
+          return;
+        }
+
+        const orderQty = isLumpSum ? Math.max(1, Math.ceil(item.quantity)) : Math.ceil(exactOrderQty);
+        materials.push({
+          id: `mat-proc-san-pipe-${item.id}-${index}`,
+          materialGroup: 'mep_fixtures',
+          name: isLumpSum ? 'ชุดท่อประปา PPR & ท่อน้ำทิ้ง-สิ่งปฏิกูล PVC ตราช้าง มอก.' : item.name,
+          spec: isLumpSum ? `${item.spec} พร้อมข้อต่อ บอลวาล์ว น้ำยาประสานท่อ และกิ๊บรัดก้ามปู` : item.spec,
+          netQuantity: item.quantity,
+          wastePercent: isLumpSum ? 0 : wastePercent,
+          orderQuantity: orderQty,
+          unit: isLumpSum ? 'ชุดงานระบบ' : item.unit,
+          unitPriceEstimate: item.materialUnitPrice,
+          totalEstimatedCost: lineTotal,
+          priorityPhase,
+          milestoneNumber,
+          milestoneTitle,
+          boqCategory: item.category,
+          packageNote: 'เดินท่อฝังผนังและใต้คานก่อนเทพื้นและฉาบปูน พร้อมทดสอบแรงดันน้ำก่อนปิดผิว'
+        });
+        return;
+      }
     }
 
     if (item.category === 'decorations') {
       if (nameLower.includes('บัวพื้น') || nameLower.includes('บัวเชิงผนัง') || nameLower.includes('กันเปื้อน')) {
+        const isMeterUnit = item.unit === 'ม.' || item.unit === 'เมตร';
         const pieceLengthM = 2.4;
-        const piecesCount = Math.ceil(exactOrderQty / pieceLengthM);
+        const piecesCount = isMeterUnit ? Math.ceil(exactOrderQty / pieceLengthM) : Math.ceil(exactOrderQty);
         materials.push({
           id: `mat-proc-skirting-${item.id}-${index}`,
           materialGroup: 'decorations',
           name: item.name,
-          spec: `${item.spec} (ความยาว ${item.quantity} ม. + เผื่อตัดมุม ${wastePercent}% ~ สั่งบัวแผ่นยาว 2.4ม. รวม ${piecesCount} ท่อน)`,
+          spec: isMeterUnit
+            ? `${item.spec} (ความยาว ${item.quantity} ม. + เผื่อตัดมุม ${wastePercent}% ~ สั่งบัวแผ่นยาว 2.4ม. รวม ${piecesCount} ท่อน)`
+            : item.spec,
           netQuantity: item.quantity,
           wastePercent,
           orderQuantity: piecesCount,
-          unit: 'ท่อน (ยาว 2.4ม.)',
-          unitPriceEstimate: Math.round(item.materialUnitPrice * pieceLengthM),
+          unit: isMeterUnit ? 'ท่อน (ยาว 2.4ม.)' : item.unit,
+          unitPriceEstimate: isMeterUnit ? Math.round(item.materialUnitPrice * pieceLengthM) : item.materialUnitPrice,
           totalEstimatedCost: lineTotal,
           priorityPhase,
           milestoneNumber,
@@ -1281,7 +1370,7 @@ export function generateSiteMaterialsProcurementList(
     if (item.category === 'finishes') {
       // ตรวจสอบว่าเป็นงานทาสีฝ้าเพดานหรือไม่ ถ้าใช่ ให้ส่งไปเข้าหมวดคำนวณถังสีด้านล่าง ไม่ให้ถูกดักจับเป็นแผ่นยิปซัมและโครง C-Line ซ้ำ
       const isPaintItem = nameLower.includes('ทาสี') || nameLower.includes('สีทา') || nameLower.includes('สีรองพื้น') || nameLower.includes('สีจริง');
-      if (!isPaintItem && (nameLower.includes('ฝ้า') || specLower.includes('ยิปซัม') || nameLower.includes('ยิปซัม'))) {
+      if (!isPaintItem && item.unit === 'ตร.ม.' && (nameLower.includes('ฝ้า') || specLower.includes('ยิปซัม') || nameLower.includes('ยิปซัม'))) {
         const areaVal = exactOrderQty;
         const gypsumSheets = Math.ceil(areaVal / 2.88 * 1.05);
         const cLineBars = Math.ceil(areaVal * 1.05);
@@ -1415,23 +1504,51 @@ export function generateSiteMaterialsProcurementList(
       }
 
       if (nameLower.includes('สี') || nameLower.includes('ทาสี') || specLower.includes('รองพื้น')) {
-        const paintBuckets5Gal = Math.ceil(exactOrderQty / 75);
+        const isAreaUnit = item.unit === 'ตร.ม.';
+        if (isAreaUnit) {
+          const isSteelPaint = nameLower.includes('เหล็ก') || nameLower.includes('กันสนิม');
+          const sqmPerUnit = isSteelPaint ? 30 : 75;
+          const buckets = Math.max(1, Math.ceil(exactOrderQty / sqmPerUnit));
+          materials.push({
+            id: `mat-proc-paint-${item.id}-${index}`,
+            materialGroup: 'tiles_finishes',
+            name: item.name,
+            spec: isSteelPaint
+              ? `${item.spec} (พื้นที่ทาสีเหล็ก ${Math.round(item.quantity)} ตร.ม. ~ สั่งสีขนาด 1 แกลลอน รวม ${buckets} แกลลอน)`
+              : `${item.spec} (พื้นที่ผิวทาสี ${Math.round(item.quantity)} ตร.ม. ~ สั่งสีขนาด 5 แกลลอน รวม ${buckets} ถัง)`,
+            netQuantity: Math.round(item.quantity),
+            wastePercent,
+            orderQuantity: buckets,
+            unit: isSteelPaint ? 'แกลลอน (3.785 ลิตร)' : 'ถังใหญ่ (5 แกลลอน)',
+            unitPriceEstimate: Math.round(item.materialUnitPrice * sqmPerUnit),
+            totalEstimatedCost: lineTotal,
+            priorityPhase,
+            milestoneNumber,
+            milestoneTitle,
+            boqCategory: item.category,
+            packageNote: isSteelPaint
+              ? 'ทาสีรองพื้นกันสนิม 2 เที่ยว พร้อมทินเนอร์ผสมสีและแปรงทาสี'
+              : 'สีรองพื้นปูนใหม่กันด่าง 1 เที่ยว + สีจริงอะคริลิกกึ่งเงา 2 เที่ยว'
+          });
+          return;
+        }
+
         materials.push({
           id: `mat-proc-paint-${item.id}-${index}`,
           materialGroup: 'tiles_finishes',
           name: item.name,
-          spec: `${item.spec} (พื้นที่ผิวทาสี ${Math.round(item.quantity)} ตร.ม. ~ สั่งสีขนาด 5 แกลลอน รวม ${paintBuckets5Gal} ถัง)`,
-          netQuantity: Math.round(item.quantity),
+          spec: item.spec,
+          netQuantity: item.quantity,
           wastePercent,
-          orderQuantity: paintBuckets5Gal,
-          unit: 'ถังใหญ่ (5 แกลลอน)',
-          unitPriceEstimate: Math.round(item.materialUnitPrice * 75),
+          orderQuantity: Math.ceil(exactOrderQty),
+          unit: item.unit,
+          unitPriceEstimate: item.materialUnitPrice,
           totalEstimatedCost: lineTotal,
           priorityPhase,
           milestoneNumber,
           milestoneTitle,
           boqCategory: item.category,
-          packageNote: 'สีรองพื้นปูนใหม่กันด่าง 1 เที่ยว + สีจริงอะคริลิกกึ่งเงา 2 เที่ยว'
+          packageNote: 'ตรวจสอบรหัสเฉดสีและเบอร์ผลิตเดียวกันทั้งงานก่อนเปิดใช้งาน'
         });
         return;
       }
@@ -1439,16 +1556,19 @@ export function generateSiteMaterialsProcurementList(
 
     if (item.category === 'external_works') {
       if (nameLower.includes('รั้ว') && !nameLower.includes('ประตู')) {
+        const isBlockFence = nameLower.includes('บล็อก') || nameLower.includes('อิฐ') || nameLower.includes('คสล');
         const blocksNeeded = Math.ceil(item.quantity * 1.8 * 13.5);
         materials.push({
           id: `mat-proc-fence-${item.id}-${index}`,
           materialGroup: 'external_civil',
-          name: 'คอนกรีตบล็อกสำหรับงานรั้ว + เสาเข็มหกเหลี่ยม/เสาไอรั้ว',
-          spec: `ความยาวรั้ว ${item.quantity} ม. (บล็อกประมาณ ${blocksNeeded.toLocaleString()} ก้อน)`,
+          name: isBlockFence ? 'คอนกรีตบล็อกสำหรับงานรั้ว + เสาเข็มหกเหลี่ยม/เสาไอรั้ว' : item.name,
+          spec: isBlockFence
+            ? `ความยาวรั้ว ${item.quantity} ม. (บล็อกประมาณ ${blocksNeeded.toLocaleString()} ก้อน)`
+            : item.spec,
           netQuantity: item.quantity,
           wastePercent,
           orderQuantity: Math.ceil(item.quantity * wasteMult),
-          unit: 'ม.',
+          unit: item.unit || 'ม.',
           unitPriceEstimate: item.materialUnitPrice,
           totalEstimatedCost: lineTotal,
           priorityPhase,
@@ -1525,7 +1645,7 @@ export function generateSiteMaterialsProcurementList(
         return;
       }
 
-      if (nameLower.includes('ทางเดิน') || nameLower.includes('ลานซักล้าง') || nameLower.includes('พิมพ์ลาย')) {
+      if (nameLower.includes('ทางเดิน') || nameLower.includes('ลานซักล้าง') || nameLower.includes('พิมพ์ลาย') || nameLower.includes('บล็อกหญ้า') || nameLower.includes('ปูบล็อก')) {
         materials.push({
           id: `mat-proc-pave-${item.id}-${index}`,
           materialGroup: 'external_civil',
@@ -1541,7 +1661,7 @@ export function generateSiteMaterialsProcurementList(
           milestoneNumber,
           milestoneTitle,
           boqCategory: item.category,
-          packageNote: 'ปูพลาสติกรองพื้นก่อนเทคอนกรีต'
+          packageNote: nameLower.includes('บล็อก') ? 'บดอัดทรายหยาบรองพื้นให้ได้ระดับก่อนปูบล็อก' : 'ปูพลาสติกรองพื้นก่อนเทคอนกรีต'
         });
         return;
       }
@@ -1568,7 +1688,30 @@ export function generateSiteMaterialsProcurementList(
       }
     }
 
-    if (nameLower.includes('คอนกรีต') || nameLower.includes('concrete') || (item.unit === 'ลบ.ม.' && (nameLower.includes('ปูน') || item.category === 'structure'))) {
+    // เช็กไม้แบบก่อนคอนกรีต เพื่อไม่ให้ 'ไม้แบบหล่อคอนกรีต (ตร.ม.)' ถูกจับเป็นคอนกรีตผสมเสร็จ (คิว)
+    if (nameLower.includes('ไม้แบบ')) {
+      materials.push({
+        id: `mat-proc-form-${item.id}-${index}`,
+        materialGroup: 'steel_rebar',
+        name: item.name,
+        spec: item.spec,
+        netQuantity: item.quantity,
+        wastePercent,
+        orderQuantity: calculatedOrderQty,
+        unit: item.unit,
+        unitPriceEstimate: item.materialUnitPrice,
+        totalEstimatedCost: lineTotal,
+        priorityPhase,
+        milestoneNumber,
+        milestoneTitle,
+        boqCategory: item.category,
+        packageNote: 'ทาด้วยน้ำยาทาแบบก่อนเทคอนกรีตทุกครั้ง'
+      });
+      return;
+    }
+
+    const isCubicUnit = item.unit === 'ลบ.ม.' || item.unit === 'คิว';
+    if (isCubicUnit && (nameLower.includes('คอนกรีต') || nameLower.includes('concrete') || nameLower.includes('ปูน') || item.category === 'structure')) {
       const orderQty = Math.round(exactOrderQty * 10) / 10;
       materials.push({
         id: `mat-proc-conc-${item.id}-${index}`,
@@ -1726,7 +1869,7 @@ export function generateSiteMaterialsProcurementList(
       return;
     }
 
-    if (nameLower.includes('ทราย') || nameLower.includes('หิน')) {
+    if (isCubicUnit && (nameLower.includes('ทราย') || nameLower.includes('หิน'))) {
       const orderQty = Math.round(exactOrderQty * 10) / 10;
       materials.push({
         id: `mat-proc-sandrock-${item.id}-${index}`,
@@ -1748,49 +1891,54 @@ export function generateSiteMaterialsProcurementList(
       return;
     }
 
-    if (nameLower.includes('เหล็กเส้น') || nameLower.includes('db12') || nameLower.includes('db16') || nameLower.includes('rb9')) {
-      const totalKg = exactOrderQty;
-      const isDb16 = nameLower.includes('db16') || specLower.includes('db16');
-      const isDb12 = nameLower.includes('db12') || specLower.includes('db12');
-      const weightPerBar = isDb16 ? 15.8 : isDb12 ? 8.88 : 4.99;
-      const barCount = Math.ceil(totalKg / weightPerBar);
+    if (nameLower.includes('เหล็กเส้น') || nameLower.includes('เหล็กข้ออ้อย') || nameLower.includes('db12') || nameLower.includes('db16') || nameLower.includes('db20') || nameLower.includes('db25') || nameLower.includes('rb9') || nameLower.includes('rb6')) {
+      const isKgUnit = item.unit === 'กก.' || item.unit === 'กิโลกรัม';
+      if (isKgUnit) {
+        const totalKg = exactOrderQty;
+        const isDb25 = nameLower.includes('db25') || specLower.includes('db25');
+        const isDb20 = nameLower.includes('db20') || specLower.includes('db20');
+        const isDb16 = nameLower.includes('db16') || specLower.includes('db16');
+        const isDb12 = nameLower.includes('db12') || specLower.includes('db12');
+        const isRb6 = nameLower.includes('rb6') || specLower.includes('rb6');
+        const weightPerBar = isDb25 ? 38.5 : isDb20 ? 24.7 : isDb16 ? 15.8 : isDb12 ? 8.88 : isRb6 ? 2.22 : 4.99;
+        const barCount = Math.ceil(totalKg / weightPerBar);
+        materials.push({
+          id: `mat-proc-steel-${item.id}-${index}`,
+          materialGroup: 'steel_rebar',
+          name: item.name,
+          spec: `${item.spec} (แปลงจาก ${Math.round(totalKg).toLocaleString()} กก. @ ${weightPerBar} กก./เส้น)`,
+          netQuantity: Math.round(item.quantity),
+          wastePercent,
+          orderQuantity: barCount,
+          unit: 'เส้น (ยาว 10ม.)',
+          unitPriceEstimate: Math.round(item.materialUnitPrice * weightPerBar),
+          totalEstimatedCost: lineTotal,
+          priorityPhase,
+          milestoneNumber,
+          milestoneTitle,
+          boqCategory: item.category,
+          packageNote: 'สั่งมัดรวมยกด้วยเครน จัดที่หนุนหมอนไม้และผ้าใบคลุมกันสนิม'
+        });
+        return;
+      }
+
+      const barCount = Math.ceil(exactOrderQty);
       materials.push({
         id: `mat-proc-steel-${item.id}-${index}`,
-        materialGroup: 'steel_rebar',
-        name: item.name,
-        spec: `${item.spec} (แปลงจาก ${Math.round(totalKg).toLocaleString()} กก. @ ${weightPerBar} กก./เส้น)`,
-        netQuantity: Math.round(item.quantity),
-        wastePercent,
-        orderQuantity: barCount,
-        unit: 'เส้น (ยาว 10ม.)',
-        unitPriceEstimate: Math.round(item.materialUnitPrice * weightPerBar),
-        totalEstimatedCost: lineTotal,
-        priorityPhase,
-        milestoneNumber,
-        milestoneTitle,
-        boqCategory: item.category,
-        packageNote: 'สั่งมัดรวมยกด้วยเครน จัดที่หนุนหมอนไม้และผ้าใบคลุมกันสนิม'
-      });
-      return;
-    }
-
-    if (nameLower.includes('ไม้แบบ')) {
-      materials.push({
-        id: `mat-proc-form-${item.id}-${index}`,
         materialGroup: 'steel_rebar',
         name: item.name,
         spec: item.spec,
         netQuantity: item.quantity,
         wastePercent,
-        orderQuantity: calculatedOrderQty,
-        unit: item.unit,
+        orderQuantity: barCount,
+        unit: item.unit === 'เส้น' || item.unit === 'ท่อน' ? 'เส้น (ยาว 10ม.)' : item.unit,
         unitPriceEstimate: item.materialUnitPrice,
         totalEstimatedCost: lineTotal,
         priorityPhase,
         milestoneNumber,
         milestoneTitle,
         boqCategory: item.category,
-        packageNote: 'ทาด้วยน้ำยาทาแบบก่อนเทคอนกรีตทุกครั้ง'
+        packageNote: 'สั่งมัดรวมยกด้วยเครน จัดที่หนุนหมอนไม้และผ้าใบคลุมกันสนิม'
       });
       return;
     }
