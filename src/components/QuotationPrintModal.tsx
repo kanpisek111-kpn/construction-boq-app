@@ -470,6 +470,23 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
     }
   };
 
+  const handleExportExcel = async () => {
+    if (!canAccessFeature('export_excel', licenseTier)) {
+      if (onRequestUpgrade) onRequestUpgrade('ส่งออกไฟล์ Excel (.xlsx) ยื่นกู้ธนาคาร / ส่งลูกค้า');
+      return;
+    }
+    await exportBOQToExcel({
+      items,
+      projectName,
+      houseAreaSqm,
+      quotationMeta: meta,
+      milestones,
+      overheadPercent,
+      vatPercent,
+      displayOptions
+    });
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -503,19 +520,9 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
               <span>{showMetaEdit ? 'ซ่อนการแก้ไขหัวกระดาษ' : 'แก้ไขข้อมูลหัวบิล / ลูกค้า'}</span>
             </button>
             <button
-              onClick={() => {
-                exportBOQToExcel({
-                  items,
-                  projectName,
-                  houseAreaSqm,
-                  quotationMeta: meta,
-                  milestones,
-                  overheadPercent,
-                  vatPercent
-                });
-              }}
+              onClick={handleExportExcel}
               className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-emerald-600/20 transition active:scale-95"
-              title="ส่งออกไฟล์ Excel (.xlsx) สำหรับยื่นกู้ธนาคาร"
+              title="ส่งออกไฟล์ Excel (.xlsx) ตามรูปแบบเอกสารที่เลือก"
             >
               <span className="material-symbols-outlined text-sm">description</span>
               <span>ดาวน์โหลด Excel</span>
@@ -1207,17 +1214,7 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
               ปิด
             </button>
             <button
-              onClick={() => {
-                exportBOQToExcel({
-                  items,
-                  projectName,
-                  houseAreaSqm,
-                  quotationMeta: meta,
-                  milestones,
-                  overheadPercent,
-                  vatPercent
-                });
-              }}
+              onClick={handleExportExcel}
               className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition active:scale-95"
             >
               <span className="material-symbols-outlined text-sm">description</span>

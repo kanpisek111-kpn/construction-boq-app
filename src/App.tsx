@@ -886,25 +886,50 @@ export default function App() {
   };
 
   const handleDuplicateProject = (id: string) => {
-    if (licenseSession.tier === 'demo') {
+    if (!canAccessFeature('multi_projects', licenseSession.tier)) {
       setUpgradeModalFeature('คัดลอกโครงการและสร้างหลายโครงการ (สิทธิ์ Pro)');
       return;
     }
-    const source = projects.find((p) => p.id === id);
-    if (!source) return;
+    const baseSource = id === activeProjectId
+      ? {
+          id: activeProjectId,
+          version: '1.0',
+          savedAt: new Date().toISOString(),
+          projectName,
+          houseAreaSqm,
+          overheadPercent,
+          vatPercent,
+          items,
+          quotationMeta,
+          milestones,
+          projectStartDate,
+          projectEndDate,
+          customTasks: ganttTasks,
+          actualExpenses,
+          procurementCheckedItems,
+          status: activeProject?.status || 'draft',
+          regionalConfig: activeRegionalConfig
+        }
+      : projects.find((p) => p.id === id);
+    if (!baseSource) return;
+
     const copy: ProjectSaveState = {
-      ...source,
+      ...baseSource,
       id: generateId(),
-      projectName: `${source.projectName} (สำเนา)`,
+      projectName: `${baseSource.projectName} (สำเนา)`,
       savedAt: new Date().toISOString(),
-      regionalConfig: normalizeProjectRegionalConfig(source.regionalConfig)
+      items: (baseSource.items || []).map(i => ({ ...i })),
+      milestones: (baseSource.milestones || []).map(m => ({ ...m, deliverables: [...(m.deliverables || [])] })),
+      quotationMeta: { ...baseSource.quotationMeta },
+      actualExpenses: (baseSource.actualExpenses || []).map(e => ({ ...e })),
+      customTasks: (baseSource.customTasks || []).map(t => ({ ...t })),
+      procurementCheckedItems: { ...(baseSource.procurementCheckedItems || {}) },
+      regionalConfig: normalizeProjectRegionalConfig(baseSource.regionalConfig)
     };
-    setProjects((prev) => {
-      const next = [...prev, copy];
-      saveProjectsList(next);
-      return next;
-    });
-    setSaveStatusToast(`ทำสำเนา "${source.projectName}" เรียบร้อย ✓`);
+    const next = [...projects, copy];
+    setProjects(next);
+    saveProjectsList(next, setSaveStatusToast);
+    setSaveStatusToast(`ทำสำเนา "${baseSource.projectName}" เรียบร้อย ✓`);
     setTimeout(() => setSaveStatusToast(''), 3000);
   };
 
@@ -1544,14 +1569,14 @@ export default function App() {
       setTimeout(() => setSaveStatusToast(''), 3500);
     }
   };
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (!canAccessFeature('export_excel', licenseSession.tier)) {
       setUpgradeModalFeature('ส่งออกไฟล์ Excel (.xlsx) ยื่นกู้ธนาคาร');
       return;
     }
     setIsExporting(true);
     try {
-      exportBOQToExcel({
+      await exportBOQToExcel({
         items,
         projectName: projectName || 'โครงการก่อสร้าง',
         houseAreaSqm: houseAreaSqm || 120,
