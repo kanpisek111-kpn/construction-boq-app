@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { BOQItem, ConstructionCategory, QuotationMeta, PaymentMilestone, QuotationDisplayOptions, QuotationDisplayMode } from '../types';
-import { CATEGORY_LABELS, formatMilestonesToPaymentTerms, DEFAULT_DISPLAY_OPTIONS } from '../constants';
+import { CATEGORY_LABELS, formatMilestonesToPaymentTerms, DEFAULT_DISPLAY_OPTIONS, LEGACY_DEFAULT_PAYMENT_TERMS } from '../constants';
 import { exportBOQToExcel } from '../services/excelExporter';
 import { computeBOQSummary } from '../services/calculator';
 import { LicenseTier, canAccessFeature } from '../services/authService';
@@ -279,9 +279,20 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
   const autoMilestonesText = milestones && milestones.length > 0
     ? formatMilestonesToPaymentTerms(milestones, summary.grandTotal)
     : '';
-  const displayedPaymentTerms = (meta.paymentTerms && meta.paymentTerms.trim().length > 0)
-    ? meta.paymentTerms
-    : autoMilestonesText;
+  const isAutoSyncedPaymentTerms = useMemo(() => {
+    const trimmed = (meta.paymentTerms || '').trim();
+    if (!trimmed) return true;
+    if (trimmed === LEGACY_DEFAULT_PAYMENT_TERMS.trim()) return true;
+    const lines = trimmed.split('\n').filter(Boolean);
+    if (lines.length > 0 && lines.every(l => /^งวดที่ \d+ \(\d+(?:\.\d+)?% [~=] ฿[\d,]+\): .+ \[ระยะเวลา ~\d+ วัน\]$/.test(l.trim()))) {
+      return true;
+    }
+    return false;
+  }, [meta.paymentTerms]);
+
+  const displayedPaymentTerms = isAutoSyncedPaymentTerms
+    ? (autoMilestonesText || LEGACY_DEFAULT_PAYMENT_TERMS)
+    : meta.paymentTerms;
 
   const [logoToast, setLogoToast] = useState<string>('');
 
@@ -633,17 +644,27 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
               />
             </div>
             <div className="md:col-span-2">
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-slate-400">เงื่อนไขการแบ่งงวดชำระเงิน:</label>
-                {autoMilestonesText && (
+              <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <label className="text-slate-400">เงื่อนไขการแบ่งงวดชำระเงิน:</label>
+                  {isAutoSyncedPaymentTerms ? (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium">
+                      ซิงก์ยอดสุทธิอัตโนมัติ
+                    </span>
+                  ) : (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium">
+                      กำหนดเอง
+                    </span>
+                  )}
+                </div>
+                {!isAutoSyncedPaymentTerms && autoMilestonesText && (
                   <button
                     type="button"
-                    onClick={() => updateMetaField({ paymentTerms: autoMilestonesText })}
+                    onClick={() => updateMetaField({ paymentTerms: '' })}
                     className="text-[10px] text-cyan-400 hover:text-cyan-300 underline font-medium flex items-center gap-0.5"
-                    title="ดึงข้อความจากงวดงานในโครงการมาใส่แทนที่"
+                    title="กลับไปซิงก์ข้อความและยอดเงินจากแผนงวดงานอัตโนมัติ"
                   >
-                    <span className="material-symbols-outlined text-xs">sync</span>
-                    <span>ดึงจากแผนงวดงานอัตโนมัติ</span>
+                    <span>🔄 กลับไปซิงก์ยอดงวดงานอัตโนมัติ</span>
                   </button>
                 )}
               </div>
@@ -692,7 +713,7 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
                     </span>
                   )}
                 </div>
-                <span className="text-[10px] text-slate-400 block">รองรับไฟล์ PNG, JPG (ขนาดไม่เกิน 2MB)</span>
+                <span className="text-[10px] text-slate-400 block">รองรับไฟล์ PNG, JPG (ขนาดไม่เกิน 5MB)</span>
                 <div className="flex gap-2 mt-1">
                   {!canAccessFeature('white_label_branding', licenseTier) ? (
                     <button

@@ -287,37 +287,61 @@ export function exportBOQToExcel({
   XLSX.utils.book_append_sheet(wb, ws, 'รายการประมาณราคา BOQ');
 
   // Sheet 2: แผนการเบิกจ่ายงวดงาน (Payment Milestones)
-  if (milestones && milestones.length > 0) {
-    const msData: any[][] = [];
-    msData.push(['แผนและเงื่อนไขการเบิกจ่ายค่างวดงานก่อสร้าง (PAYMENT MILESTONES)']);
-    msData.push(['ชื่อโครงการ:', projectName, '', 'ยอดรวมทั้งสิ้น:', finalNetTotal, 'บาท']);
-    msData.push([]);
-    msData.push(['งวดที่', 'ชื่องวดงาน', 'เปอร์เซ็นต์ (%)', 'จำนวนเงิน (บาท)', 'ระยะเวลาดำเนินงาน', 'รายละเอียดและผลงานที่ส่งมอบ']);
+  const appendMilestonesSheet = (totalForMilestones: number) => {
+    if (milestones && milestones.length > 0) {
+      const msData: any[][] = [];
+      msData.push(['แผนและเงื่อนไขการเบิกจ่ายค่างวดงานก่อสร้าง (PAYMENT MILESTONES)']);
+      msData.push(['ชื่อโครงการ:', projectName, '', 'ยอดรวมทั้งสิ้น:', totalForMilestones, 'บาท']);
+      msData.push([]);
+      msData.push(['งวดที่', 'ชื่องวดงาน', 'เปอร์เซ็นต์ (%)', 'จำนวนเงิน (บาท)', 'ระยะเวลาดำเนินงาน', 'รายละเอียดและผลงานที่ส่งมอบ']);
 
-    milestones.forEach((m, idx) => {
-      const amount = Math.round(finalNetTotal * ((m.percentage || 0) / 100));
-      const rowNum = 5 + idx; // แถวข้อมูลใน Excel
+      const totalPct = milestones.reduce((acc, m) => acc + (Number(m.percentage) || 0), 0);
+      const isFull100 = Math.abs(totalPct - 100) < 0.01;
+      const startRow = 5;
+      let runningSum = 0;
+
+      milestones.forEach((m, idx) => {
+        const isLast = idx === milestones.length - 1;
+        const pct = Number(m.percentage) || 0;
+        const amount = (isFull100 && isLast && milestones.length > 1)
+          ? Math.max(0, Math.round(totalForMilestones) - runningSum)
+          : Math.round(totalForMilestones * (pct / 100));
+        runningSum += amount;
+
+        const formula = (isFull100 && isLast && milestones.length > 1)
+          ? `$E$2-SUM(D${startRow}:D${startRow + idx - 1})`
+          : `ROUND($E$2*${pct}/100, 0)`;
+
+        msData.push([
+          `งวดที่ ${m.milestoneNumber || idx + 1}`,
+          m.title || '',
+          `${pct}%`,
+          { t: 'n', v: amount, f: formula },
+          m.durationDays ? `${m.durationDays} วัน` : '-',
+          m.deliverables?.join(', ') || ''
+        ]);
+      });
+
+      const endRow = startRow + milestones.length - 1;
+      const totalDays = milestones.reduce((acc, m) => acc + (Number(m.durationDays) || 0), 0);
       msData.push([
-        `งวดที่ ${m.milestoneNumber || ''}`,
-        m.title || '',
-        `${m.percentage}%`,
-        { t: 'n', v: amount, f: `ROUND($E$2*${m.percentage}/100, 0)` },
-        m.durationDays ? `${m.durationDays} วัน` : '-',
-        m.deliverables?.join(', ') || ''
+        '',
+        'รวมยอดเบิกจ่ายทั้งหมด',
+        `${Math.round(totalPct * 10) / 10}%`,
+        { t: 'n', v: runningSum, f: `SUM(D${startRow}:D${endRow})` },
+        totalDays > 0 ? `${totalDays} วัน` : '-',
+        ''
       ]);
-    });
 
-    const wsMilestones = XLSX.utils.aoa_to_sheet(msData);
-    wsMilestones['!cols'] = [
-      { wch: 10 },
-      { wch: 30 },
-      { wch: 14 },
-      { wch: 20 },
-      { wch: 18 },
-      { wch: 55 }
-    ];
-    XLSX.utils.book_append_sheet(wb, wsMilestones, 'งวดงานก่อสร้าง');
-  }
+      const wsMilestones = XLSX.utils.aoa_to_sheet(msData);
+      wsMilestones['!cols'] = [
+        { wch: 10 }, { wch: 30 }, { wch: 14 }, { wch: 20 }, { wch: 18 }, { wch: 55 }
+      ];
+      XLSX.utils.book_append_sheet(wb, wsMilestones, 'งวดงานก่อสร้าง');
+    }
+  };
+
+  appendMilestonesSheet(finalNetTotal);
 
   // เซฟไฟล์และดาวน์โหลด
   const cleanFileName = `BOQ_${projectName.replace(/[\/\\:*?"<>|]/g, '_')}_${docDate}.xlsx`;

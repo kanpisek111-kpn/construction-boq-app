@@ -653,11 +653,33 @@ export function getDefaultElectricalCircuits(houseAreaSqm: number): ElectricalCi
 // ฟังก์ชันแปลงรายการงวดงานเป็นข้อความสรุปสำหรับใบเสนอราคา
 export function formatMilestonesToPaymentTerms(milestones: PaymentMilestone[], grandTotal: number): string {
   if (!milestones || milestones.length === 0) return '';
-  return milestones.map(m => {
-    const amount = Math.round(grandTotal * (m.percentage / 100));
-    return `งวดที่ ${m.milestoneNumber} (${m.percentage}% ~ ฿${amount.toLocaleString()}): ${m.title} [ระยะเวลา ~${m.durationDays || 30} วัน]`;
+  const totalPct = milestones.reduce((acc, m) => acc + (Number(m.percentage) || 0), 0);
+  const roundedGrand = Math.round(grandTotal || 0);
+  let amounts: number[];
+
+  if (Math.abs(totalPct - 100) < 0.01 && roundedGrand > 0) {
+    const exact = milestones.map(m => (roundedGrand * (Number(m.percentage) || 0)) / 100);
+    const floored = exact.map(v => Math.floor(v));
+    let remainder = roundedGrand - floored.reduce((a, b) => a + b, 0);
+    const order = exact
+      .map((v, idx) => ({ idx, frac: v - floored[idx] }))
+      .sort((a, b) => b.frac - a.frac);
+    for (let i = 0; i < Math.abs(remainder) && i < order.length; i++) {
+      floored[order[i].idx] += remainder > 0 ? 1 : -1;
+    }
+    amounts = floored;
+  } else {
+    amounts = milestones.map(m => Math.round(roundedGrand * ((Number(m.percentage) || 0) / 100)));
+  }
+
+  return milestones.map((m, idx) => {
+    const amount = amounts[idx] ?? 0;
+    return `งวดที่ ${m.milestoneNumber} (${m.percentage}% = ฿${amount.toLocaleString()}): ${m.title} [ระยะเวลา ~${m.durationDays || 30} วัน]`;
   }).join('\n');
 }
+
+export const LEGACY_DEFAULT_PAYMENT_TERMS =
+  'งวดที่ 1 (20%): ทำสัญญา วางผัง ฐานราก และเสาเข็ม\nงวดที่ 2 (30%): โครงสร้าง คสล. เสา-คาน-พื้น และโครงหลังคามุงเสร็จ\nงวดที่ 3 (30%): ก่อผนัง ฉาบปูน ฝ้าเพดาน ปูกระเบื้อง ท่อสายไฟและประปา\nงวดที่ 4 (20%): ทาสี สุขภัณฑ์ ติดตั้งดวงโคม เก็บรายละเอียดส่งมอบ';
 
 export const DEFAULT_DISPLAY_OPTIONS: QuotationDisplayOptions = {
   mode: 'client_summary',
@@ -677,7 +699,7 @@ export const DEFAULT_QUOTATION_META: QuotationMeta = {
   contractorName: 'ห้างหุ้นส่วนจำกัด ไทยคอนสตรัคชั่น แอนด์ ดีไซน์',
   contractorPhone: '089-876-5432, 02-345-6789',
   contractorTaxId: '0-1035-64012-34-5',
-  paymentTerms: 'งวดที่ 1 (20%): ทำสัญญา วางผัง ฐานราก และเสาเข็ม\nงวดที่ 2 (30%): โครงสร้าง คสล. เสา-คาน-พื้น และโครงหลังคามุงเสร็จ\nงวดที่ 3 (30%): ก่อผนัง ฉาบปูน ฝ้าเพดาน ปูกระเบื้อง ท่อสายไฟและประปา\nงวดที่ 4 (20%): ทาสี สุขภัณฑ์ ติดตั้งดวงโคม เก็บรายละเอียดส่งมอบ',
+  paymentTerms: '',
   warrantyTerms: 'รับประกันโครงสร้างอาคาร 5 ปี • รับประกันงานสถาปัตยกรรมและการรั่วซึม 1 ปี • รับประกันระบบไฟฟ้า 1 ปี',
   notes: 'ราคานี้รวมค่าแรง ค่าวัสดุ ขนส่ง และภาษีแล้ว ไม่รวมค่าธรรมเนียมขออนุญาตขอมิเตอร์น้ำ-ไฟ',
   displayOptions: DEFAULT_DISPLAY_OPTIONS

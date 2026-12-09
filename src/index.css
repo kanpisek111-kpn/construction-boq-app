@@ -60,6 +60,27 @@ body {
   scrollbar-width: none;
 }
 
+/* Easy-to-grab BOQ Table Scrollbars */
+.boq-table-scroll {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.5) rgba(15, 23, 42, 0.8);
+}
+.boq-table-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.boq-table-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.85);
+}
+.boq-table-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.45);
+  border-radius: 9999px;
+}
+.boq-table-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 158, 11, 0.7);
+}
+
 /* Touch & Mobile tap enhancements */
 * {
   -webkit-tap-highlight-color: transparent;

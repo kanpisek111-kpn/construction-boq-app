@@ -23,10 +23,201 @@ export const PlanAnalyzerModal: React.FC<PlanAnalyzerModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [applyMode, setApplyMode] = useState<'replace' | 'append'>('replace');
   const [isHeuristicMode, setIsHeuristicMode] = useState<boolean>(false);
+  const [manualAreaSqm, setManualAreaSqm] = useState<number>(120);
+  const [manualFloors, setManualFloors] = useState<1 | 2>(1);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
+
+  // Build offline engineering ratio result dynamically from area and floor count
+  const buildHeuristicPlanResult = (areaInput: number, floors: 1 | 2): PlanAnalysisResult => {
+    const baseArea = Math.max(20, Math.round(Number(areaInput) || 120));
+    const is2Fl = floors === 2;
+    const footprintArea = is2Fl ? Math.max(20, baseArea / 2) : baseArea;
+    const width = Math.max(4, Math.round(Math.sqrt(footprintArea * 0.78) * 2) / 2);
+    const length = Math.max(5, Math.round((footprintArea / width) * 2) / 2);
+    const colsX = Math.max(2, Math.ceil(width / 3.5) + 1);
+    const colsY = Math.max(2, Math.ceil(length / 4.0) + 1);
+    const columns = colsX * colsY;
+    const beamsLengthM = Math.round(((width * colsY) + (length * colsX)) * (is2Fl ? 1.85 : 1.15));
+    const wallAreaSqm = Math.round(baseArea * (is2Fl ? 2.4 : 2.2));
+    const roofAreaSqm = Math.round(footprintArea * (is2Fl ? 1.45 : 1.35));
+    const bedroomCount = baseArea >= 180 ? 4 : baseArea >= 115 ? 3 : baseArea >= 65 ? 2 : 1;
+    const bathCount = baseArea >= 160 ? 3 : baseArea >= 80 ? 2 : 1;
+    const mainWindowCount = Math.max(4, Math.round(baseArea / 14));
+    const livingWindowCount = baseArea >= 100 ? 2 : 1;
+    const bedroomWindowCount = Math.max(2, mainWindowCount - livingWindowCount);
+
+    const masterBedArea = Math.max(12, Math.round(baseArea * 0.17));
+    const livingArea = Math.max(15, Math.round(baseArea * 0.24));
+    const kitchenArea = Math.max(6, Math.round(baseArea * 0.10));
+    const bathEachArea = Math.max(4, Math.round((baseArea * 0.045) * 10) / 10);
+    const terraceArea = Math.max(6, Math.round(baseArea * 0.08));
+
+    const detectedRooms: PlanAnalysisResult['detectedRooms'] = [
+      { name: 'ห้องนอนใหญ่ (Master Bedroom)', areaSqm: masterBedArea, dimensions: `~${Math.round(Math.sqrt(masterBedArea) * 10) / 10} x ${Math.round((masterBedArea / Math.sqrt(masterBedArea)) * 10) / 10} ม.` }
+    ];
+    for (let b = 2; b <= bedroomCount; b++) {
+      const subBedArea = Math.max(9, Math.round(baseArea * 0.11));
+      detectedRooms.push({
+        name: `ห้องนอน ${b} (Bedroom ${b})`,
+        areaSqm: subBedArea,
+        dimensions: `~${Math.round(Math.sqrt(subBedArea) * 10) / 10} x ${Math.round((subBedArea / Math.sqrt(subBedArea)) * 10) / 10} ม.`
+      });
+    }
+    detectedRooms.push(
+      { name: 'ห้องนั่งเล่นและรับประทานอาหาร (Living & Dining)', areaSqm: livingArea, dimensions: `~${width} x ${Math.max(3, Math.round((livingArea / width) * 10) / 10)} ม.` },
+      { name: 'ห้องครัว (Kitchen)', areaSqm: kitchenArea, dimensions: `~3.0 x ${Math.max(2, Math.round((kitchenArea / 3) * 10) / 10)} ม.` },
+      { name: `ห้องน้ำ (${bathCount} ห้อง)`, areaSqm: Math.round(bathEachArea * bathCount), dimensions: `${bathCount} x (~2.0 x 2.2 ม.)` },
+      { name: 'ระเบียงพักผ่อนและลานซักล้าง', areaSqm: terraceArea, dimensions: `~2.0 x ${Math.max(2.5, Math.round((terraceArea / 2) * 10) / 10)} ม.` }
+    );
+
+    return {
+      floorAreaSqm: baseArea,
+      footprintWidthM: width,
+      footprintLengthM: length,
+      estimatedColumnsCount: columns,
+      estimatedBeamsLengthM: beamsLengthM,
+      wallAreaSqm,
+      roofTypeSuggested: is2Fl ? 'ทรงปั้นหยา (Hip Roof) กระเบื้องซีแพค' : 'ทรงเพิงแหงนโมเดิร์น (Lean-To Roof) เมทัลชีท PU',
+      roofPitchDeg: is2Fl ? 30 : 5,
+      detectedGridSpan: `อาคาร ${floors} ชั้น (${width} x ${length} ม.) | กริดเสา ${colsX} x ${colsY} (${columns} ต้น)`,
+      detectedRooms,
+      detectedDoorWindowSchedule: [
+        { mark: 'D1', type: 'door', count: 1, spec: 'ประตูทางเข้าหลัก ไม้จริง/อลูมิเนียม พร้อมกระจกนิรภัย 1.80 x 2.20 ม.' },
+        { mark: 'D2', type: 'door', count: bedroomCount + 1, spec: 'ประตูห้องนอน/ห้องครัว ไม้สังเคราะห์ HDF ปิดผิวเมลามีน 0.80 x 2.00 ม.' },
+        { mark: 'D3', type: 'door', count: bathCount, spec: 'ประตูห้องน้ำ uPVC กันน้ำ 100% พร้อมเกล็ดระบายอากาศ 0.70 x 2.00 ม.' },
+        { mark: 'W1', type: 'window', count: livingWindowCount, spec: 'หน้าต่างห้องนั่งเล่น อลูมิเนียมอบดำ บานเลื่อน 4 ช่อง 2.40 x 1.50 ม.' },
+        { mark: 'W2', type: 'window', count: bedroomWindowCount, spec: 'หน้าต่างห้องนอน อลูมิเนียมอบดำ บานเลื่อน 2 ช่อง 1.20 x 1.20 ม.' },
+        { mark: 'W3', type: 'window', count: bathCount, spec: 'หน้าต่างห้องน้ำ บานกระทุ้งอลูมิเนียมพร้อมมุ้งลวด 0.60 x 0.40 ม.' }
+      ],
+      detailedNotes: [
+        `คำนวณสัดส่วนโครงสร้างและวัสดุจากพื้นที่ใช้สอย ${baseArea} ตร.ม. (${floors} ชั้น) พื้นที่ฐานอาคาร ~${Math.round(footprintArea)} ตร.ม.`,
+        `ประเมินจำนวนเสาหลัก ${columns} ต้น (กริด ${colsX} x ${colsY}) คาน คสล. รวมประมาณ ${beamsLengthM} ม.`,
+        'ผู้ใช้สามารถปรับแก้พื้นที่ใช้สอยและจำนวนชั้นด้านบนเพื่อให้สัดส่วน BOQ ตรงกับแบบแปลนจริงได้ทันที'
+      ],
+      suggestedItems: [
+        {
+          category: 'preparation',
+          name: 'เสาเข็มเจาะระบบแห้ง Ø 0.35 ม. ลึก 20-21 ม. (พร้อมค่าทดสอบ)',
+          spec: 'มาตรฐานความสมบูรณ์เสาเข็ม Seismic Test',
+          quantity: columns,
+          unit: 'ต้น',
+          materialUnitPrice: 13500,
+          laborUnitPrice: 2500
+        },
+        {
+          category: 'structure',
+          name: 'คอนกรีตผสมเสร็จ ค.240 กก./ตร.ซม. (โครงสร้างฐานราก เสา คาน พื้น)',
+          spec: 'Ready-mixed concrete cylinder test 240 ksc',
+          quantity: Math.max(8, Math.round(baseArea * (is2Fl ? 0.38 : 0.32))),
+          unit: 'ลบ.ม.',
+          materialUnitPrice: 2200,
+          laborUnitPrice: 450
+        },
+        {
+          category: 'structure',
+          name: 'เหล็กข้ออ้อย มอก. DB12 / DB16 SD40 (เหล็กเสริมหลัก)',
+          spec: 'เหล็กมาตรฐาน มอก. พร้อมดัดคอม้า',
+          quantity: Math.round(baseArea * (is2Fl ? 42 : 35)),
+          unit: 'กก.',
+          materialUnitPrice: 26,
+          laborUnitPrice: 6
+        },
+        {
+          category: 'structure',
+          name: 'เหล็กปลอกเสา-คาน RB6 มม. มอก. พร้อมลวดผูกเหล็ก',
+          spec: 'เหล็กปลอกรับแรงเฉือน ดัดฉาก 135 องศา',
+          quantity: Math.round(baseArea * (is2Fl ? 7.5 : 6.5)),
+          unit: 'กก.',
+          materialUnitPrice: 28,
+          laborUnitPrice: 7
+        },
+        {
+          category: 'roof',
+          name: is2Fl ? 'กระเบื้องหลังคาคอนกรีต ซีแพคโมเนีย พร้อมอุปกรณ์ยึดครอบแห้ง' : 'หลังคาเมทัลชีท BlueScope หนา 0.40 มม. ติดฉนวนกันร้อน PU Foam 1 นิ้ว',
+          spec: 'ระบบมุงตามมาตรฐานผู้ผลิต',
+          quantity: roofAreaSqm,
+          unit: 'ตร.ม.',
+          materialUnitPrice: is2Fl ? 380 : 320,
+          laborUnitPrice: is2Fl ? 140 : 100
+        },
+        {
+          category: 'roof',
+          name: 'โครงสร้างเหล็กรูปพรรณแปและจันทันกัลวาไนซ์กันสนิม',
+          spec: 'เหล็กกล่องและ C-Channel มาตรฐาน มอก.',
+          quantity: Math.round(roofAreaSqm * 11),
+          unit: 'กก.',
+          materialUnitPrice: 34,
+          laborUnitPrice: 12
+        },
+        {
+          category: 'masonry_wall',
+          name: 'งานก่อผนังอิฐมวลเบาหนา 7.5 ซม. พร้อมเสาเอ็น-ทับหลัง คสล.',
+          spec: 'ก่อด้วยปูนกาวมวลเบามาตรฐาน',
+          quantity: wallAreaSqm,
+          unit: 'ตร.ม.',
+          materialUnitPrice: 190,
+          laborUnitPrice: 110
+        },
+        {
+          category: 'masonry_wall',
+          name: 'งานฉาบปูนผิวผนัง 2 ด้าน (หนา 1.5 ซม.)',
+          spec: 'ปูนฉาบผสมทรายละเอียด ผิวเรียบพร้อมจับเซี้ยมพีวีซี',
+          quantity: Math.round(wallAreaSqm * 2),
+          unit: 'ตร.ม.',
+          materialUnitPrice: 95,
+          laborUnitPrice: 105
+        },
+        {
+          category: 'doors_windows',
+          name: 'ชุดประตูไม้สักทองบานคู่ทางเข้า D1 (1.80 x 2.20 ม.)',
+          spec: 'พร้อมวงกบไม้เนื้อแข็งและชุดมือจับก้านโยกสแตนเลส',
+          quantity: 1,
+          unit: 'ชุด',
+          materialUnitPrice: 28500,
+          laborUnitPrice: 1800
+        },
+        {
+          category: 'doors_windows',
+          name: 'ชุดหน้าต่างอลูมิเนียมบานเลื่อน W1-W2 กระจกเขียวตัดแสง 6 มม.',
+          spec: 'อลูมิเนียมหนา 1.5 มม. อบดำซาฮาร่า',
+          quantity: mainWindowCount,
+          unit: 'ชุด',
+          materialUnitPrice: 4200,
+          laborUnitPrice: 600
+        },
+        {
+          category: 'finishes',
+          name: 'กระเบื้องปูพื้นแกรนิตโต้ 60x60 ซม. พร้อมปูนกาวและยาแนวกันเชื้อรา',
+          spec: 'Nano Polish ผิวมันวาว กันซึมเปื้อน',
+          quantity: Math.round(baseArea * 0.85),
+          unit: 'ตร.ม.',
+          materialUnitPrice: 380,
+          laborUnitPrice: 180
+        },
+        {
+          category: 'electrical',
+          name: 'ระบบไฟฟ้าและแสงสว่าง เดินสาย THW ร้อยท่อ uPVC ขาวฝังผนัง',
+          spec: 'ตู้ Consumer Unit 10 ช่อง พร้อมเบรกเกอร์กันดูด RCBO',
+          quantity: Math.max(12, Math.round(baseArea * 0.45)),
+          unit: 'จุด',
+          materialUnitPrice: 750,
+          laborUnitPrice: 400
+        },
+        {
+          category: 'sanitary',
+          name: 'ระบบสุขาภิบาลและห้องน้ำ พร้อมโถสุขภัณฑ์ประหยัดน้ำและถังบำบัด',
+          spec: 'ท่อน้ำดี PPR และท่อน้ำทิ้ง PVC ชั้น 8.5/13.5',
+          quantity: bathCount,
+          unit: 'ห้อง',
+          materialUnitPrice: 18500,
+          laborUnitPrice: 6500
+        }
+      ]
+    };
+  };
 
   // File Upload Handlers
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -180,164 +371,13 @@ export const PlanAnalyzerModal: React.FC<PlanAnalyzerModalProps> = ({
       await new Promise(r => setTimeout(r, 1200)); // realistic scanning feel
 
       const isSample2Fl = selectedImage.name.includes('2Storey');
-      const baseArea = isSample2Fl ? 140 : 110;
-      const width = isSample2Fl ? 10.5 : 8.5;
-      const length = isSample2Fl ? 13.5 : 13.0;
-      const columns = isSample2Fl ? 16 : 12;
+      const isSample1Fl = selectedImage.name.includes('1Storey');
+      const detectedArea = isSample2Fl ? 140 : isSample1Fl ? 95 : manualAreaSqm;
+      const detectedFloors: 1 | 2 = isSample2Fl ? 2 : isSample1Fl ? 1 : manualFloors;
 
-      parsedResult = {
-        floorAreaSqm: baseArea,
-        footprintWidthM: width,
-        footprintLengthM: length,
-        estimatedColumnsCount: columns,
-        estimatedBeamsLengthM: Math.round((width * 4) + (length * 4)),
-        wallAreaSqm: Math.round(baseArea * 2.4),
-        roofTypeSuggested: isSample2Fl ? 'ทรงปั้นหยา (Hip Roof) กระเบื้องซีแพค' : 'ทรงเพิงแหงนโมเดิร์น (Lean-To Roof) เมทัลชีท PU',
-        roofPitchDeg: isSample2Fl ? 30 : 5,
-        detectedGridSpan: 'ช่วงเสาหลัก: 3.50 ม. x 4.00 ม. (กริดไลน์ A-D, 1-4)',
-        detectedRooms: [
-          { name: 'ห้องนอนใหญ่ (Master Bedroom + ห้องน้ำในตัว)', areaSqm: 24, dimensions: '4.0 x 6.0 ม.' },
-          { name: 'ห้องนอน 2 (Bedroom 2)', areaSqm: 16, dimensions: '4.0 x 4.0 ม.' },
-          { name: 'ห้องนอน 3 / ห้องทำงาน', areaSqm: 14, dimensions: '3.5 x 4.0 ม.' },
-          { name: 'ห้องนั่งเล่นและรับแขก (Living & Dining)', areaSqm: 32, dimensions: '4.5 x 7.0 ม.' },
-          { name: 'ห้องครัวไทยและแพนทรี (Kitchen)', areaSqm: 12, dimensions: '3.0 x 4.0 ม.' },
-          { name: 'ห้องน้ำส่วนกลาง (Bathroom)', areaSqm: 5, dimensions: '2.0 x 2.5 ม.' },
-          { name: 'ระเบียงพักผ่อนและลานซักล้าง', areaSqm: 10, dimensions: '2.0 x 5.0 ม.' },
-          { name: 'โรงจอดรถ (Carport 2 คัน)', areaSqm: 27, dimensions: '5.0 x 5.4 ม.' }
-        ],
-        detectedDoorWindowSchedule: [
-          { mark: 'D1', type: 'door', count: 1, spec: 'ประตูทางเข้าหลัก ไม้สักทองบานคู่ พร้อมกระจกนิรภัย 1.80 x 2.20 ม.' },
-          { mark: 'D2', type: 'door', count: 4, spec: 'ประตูห้องนอน ไม้สังเคราะห์ HDF ปิดผิวเมลามีน 0.80 x 2.00 ม.' },
-          { mark: 'D3', type: 'door', count: 2, spec: 'ประตูห้องน้ำ uPVC กันน้ำ 100% พร้อมเกล็ดระบายอากาศ 0.70 x 2.00 ม.' },
-          { mark: 'W1', type: 'window', count: 2, spec: 'หน้าต่างห้องนั่งเล่น อลูมิเนียมอบดำ บานเลื่อน 4 ช่อง 2.40 x 1.50 ม.' },
-          { mark: 'W2', type: 'window', count: 6, spec: 'หน้าต่างห้องนอน อลูมิเนียมอบดำ บานเลื่อน 2 ช่อง 1.20 x 1.20 ม.' },
-          { mark: 'W3', type: 'window', count: 2, spec: 'หน้าต่างห้องน้ำ บานกระทุ้งอลูมิเนียมพร้อมมุ้งลวด 0.60 x 0.40 ม.' }
-        ],
-        detailedNotes: [
-          'ตรวจพบระบบกริดไลน์หลักระยะช่วงเสา 3.50 - 4.00 เมตร เหมาะสมกับโครงสร้าง คสล. หล่อในที่',
-          'มีช่องเปิดแสงธรรมชาติ (Daylight Factor) ครอบคลุมทุกห้องนอน เป็นไปตามกฎกระทรวงผังเมือง',
-          'ตรวจพบระยะร่นอาคารจากแนวเขตที่ดินถูกต้องตามข้อบัญญัติท้องถิ่น'
-        ],
-        suggestedItems: [
-          {
-            category: 'preparation',
-            name: 'เสาเข็มเจาะระบบแห้ง Ø 0.35 ม. ลึก 20-21 ม. (พร้อมค่าทดสอบ)',
-            spec: 'มาตรฐานความสมบูรณ์เสาเข็ม Seismic Test',
-            quantity: columns,
-            unit: 'ต้น',
-            materialUnitPrice: 13500,
-            laborUnitPrice: 2500
-          },
-          {
-            category: 'structure',
-            name: 'คอนกรีตผสมเสร็จ ค.240 กก./ตร.ซม. (โครงสร้างฐานราก เสา คาน พื้น)',
-            spec: 'Ready-mixed concrete cylinder test 240 ksc',
-            quantity: Math.round(baseArea * 0.35),
-            unit: 'ลบ.ม.',
-            materialUnitPrice: 2200,
-            laborUnitPrice: 450
-          },
-          {
-            category: 'structure',
-            name: 'เหล็กข้ออ้อย มอก. DB12 / DB16 SD40 (เหล็กเสริมหลัก)',
-            spec: 'เหล็กมาตรฐาน มอก. พร้อมดัดคอม้า',
-            quantity: Math.round(baseArea * 38),
-            unit: 'กก.',
-            materialUnitPrice: 26,
-            laborUnitPrice: 6
-          },
-          {
-            category: 'structure',
-            name: 'เหล็กปลอกเสา-คาน RB6 มม. มอก. พร้อมลวดผูกเหล็ก',
-            spec: 'เหล็กปลอกรับแรงเฉือน ดัดฉาก 135 องศา',
-            quantity: Math.round(baseArea * 7),
-            unit: 'กก.',
-            materialUnitPrice: 28,
-            laborUnitPrice: 7
-          },
-          {
-            category: 'roof',
-            name: isSample2Fl ? 'กระเบื้องหลังคาคอนกรีต ซีแพคโมเนีย พร้อมอุปกรณ์ยึดครอบแห้ง' : 'หลังคาเมทัลชีท BlueScope หนา 0.40 มม. ติดฉนวนกันร้อน PU Foam 1 นิ้ว',
-            spec: 'ระบบมุงตามมาตรฐานผู้ผลิต',
-            quantity: Math.round(baseArea * 1.35),
-            unit: 'ตร.ม.',
-            materialUnitPrice: isSample2Fl ? 380 : 320,
-            laborUnitPrice: isSample2Fl ? 140 : 100
-          },
-          {
-            category: 'roof',
-            name: 'โครงสร้างเหล็กรูปพรรณแปและจันทันกัลวาไนซ์กันสนิม',
-            spec: 'เหล็กกล่องและ C-Channel มาตรฐาน มอก.',
-            quantity: Math.round(baseArea * 14),
-            unit: 'กก.',
-            materialUnitPrice: 34,
-            laborUnitPrice: 12
-          },
-          {
-            category: 'masonry_wall',
-            name: 'งานก่อผนังอิฐมวลเบาหนา 7.5 ซม. พร้อมเสาเอ็น-ทับหลัง คสล.',
-            spec: 'ก่อด้วยปูนกาวมวลเบามาตรฐาน',
-            quantity: Math.round(baseArea * 2.2),
-            unit: 'ตร.ม.',
-            materialUnitPrice: 190,
-            laborUnitPrice: 110
-          },
-          {
-            category: 'masonry_wall',
-            name: 'งานฉาบปูนสำเร็จรูปผิวเรียบ 2 ด้าน (หนา 1.5 ซม.)',
-            spec: 'ปูนฉาบผิวเรียบพร้อมจับเซี้ยมพีวีซี',
-            quantity: Math.round(baseArea * 4.4),
-            unit: 'ตร.ม.',
-            materialUnitPrice: 95,
-            laborUnitPrice: 105
-          },
-          {
-            category: 'doors_windows',
-            name: 'ชุดประตูไม้สักทองบานคู่ทางเข้า D1 (1.80 x 2.20 ม.)',
-            spec: 'พร้อมวงกบไม้เนื้อแข็งและชุดมือจับก้านโยกสแตนเลส',
-            quantity: 1,
-            unit: 'ชุด',
-            materialUnitPrice: 28500,
-            laborUnitPrice: 1800
-          },
-          {
-            category: 'doors_windows',
-            name: 'ชุดหน้าต่างอลูมิเนียมบานเลื่อน W1-W2 กระจกเขียวตัดแสง 6 มม.',
-            spec: 'อลูมิเนียมหนา 1.5 มม. อบดำซาฮาร่า',
-            quantity: 8,
-            unit: 'ชุด',
-            materialUnitPrice: 4200,
-            laborUnitPrice: 600
-          },
-          {
-            category: 'finishes',
-            name: 'กระเบื้องปูพื้นแกรนิตโต้ 60x60 ซม. พร้อมปูนกาวและยาแนวกันเชื้อรา',
-            spec: 'Nano Polish ผิวมันวาว กันซึมเปื้อน',
-            quantity: Math.round(baseArea * 0.85),
-            unit: 'ตร.ม.',
-            materialUnitPrice: 380,
-            laborUnitPrice: 180
-          },
-          {
-            category: 'electrical',
-            name: 'ระบบไฟฟ้าและแสงสว่าง เดินสาย THW ร้อยท่อ uPVC ขาวฝังผนัง',
-            spec: 'ตู้ Consumer Unit 10 ช่อง พร้อมเบรกเกอร์กันดูด RCBO',
-            quantity: Math.round(baseArea * 0.45),
-            unit: 'จุด',
-            materialUnitPrice: 750,
-            laborUnitPrice: 400
-          },
-          {
-            category: 'sanitary',
-            name: 'ระบบสุขาภิบาลและห้องน้ำ พร้อมโถสุขภัณฑ์ประหยัดน้ำและถังบำบัด',
-            spec: 'ท่อน้ำดี PPR และท่อน้ำทิ้ง PVC ชั้น 8.5/13.5',
-            quantity: 2,
-            unit: 'ห้อง',
-            materialUnitPrice: 18500,
-            laborUnitPrice: 6500
-          }
-        ]
-      };
+      setManualAreaSqm(detectedArea);
+      setManualFloors(detectedFloors);
+      parsedResult = buildHeuristicPlanResult(detectedArea, detectedFloors);
     }
 
     setAnalysisResult(parsedResult);
@@ -403,6 +443,22 @@ export const PlanAnalyzerModal: React.FC<PlanAnalyzerModalProps> = ({
 
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col gap-5 bg-slate-950/60">
+          {error && (
+            <div className="bg-rose-950/70 border border-rose-500/50 rounded-xl p-3.5 flex items-center justify-between gap-3 text-rose-200 text-xs">
+              <div className="flex items-center gap-2.5">
+                <span className="material-symbols-outlined text-rose-400 text-xl shrink-0">error</span>
+                <span>{error}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                className="p-1 rounded hover:bg-rose-900/50 text-rose-300 transition"
+                aria-label="ปิดการแจ้งเตือน"
+              >
+                <span className="material-symbols-outlined text-base">close</span>
+              </button>
+            </div>
+          )}
           
           {/* Upload Area / Camera Picker */}
           {!selectedImage ? (
@@ -570,13 +626,78 @@ export const PlanAnalyzerModal: React.FC<PlanAnalyzerModalProps> = ({
               
               {/* Heuristic Mode Notice Banner */}
               {isHeuristicMode && (
-                <div className="bg-amber-950/60 border border-amber-500/50 rounded-xl p-3.5 flex items-center gap-3 text-amber-200 text-xs">
-                  <span className="material-symbols-outlined text-amber-400 text-xl shrink-0">smart_toy</span>
-                  <div>
-                    <span className="font-bold text-amber-300">โหมดคำนวณจำลองสถาปัตยกรรม (Heuristic Vision Engine):</span>
-                    <span className="text-amber-200/80 ml-1.5">
-                      ระบบตรวจพบโครงสร้างและคำนวณสัดส่วนวัสดุตามเกณฑ์วิศวกรรมมาตรฐาน (เนื่องจากไม่ได้เชื่อมต่อ Gemini API ภายนอก)
-                    </span>
+                <div className="bg-amber-950/60 border border-amber-500/50 rounded-xl p-3.5 flex flex-col gap-3 text-amber-200 text-xs">
+                  <div className="flex items-start gap-3">
+                    <span className="material-symbols-outlined text-amber-400 text-xl shrink-0 mt-0.5">smart_toy</span>
+                    <div>
+                      <span className="font-bold text-amber-300">โหมดคำนวณสัดส่วนวิศวกรรมออฟไลน์ (ไม่ได้อ่านตัวเลขจากรูปภาพโดยตรง):</span>
+                      <span className="text-amber-200/80 ml-1.5">
+                        ระบบคำนวณโครงสร้าง เสา คาน ผนัง หลังคา และรายการ BOQ ตามเกณฑ์วิศวกรรมมาตรฐาน กรุณาระบุพื้นที่ใช้สอยจริงและจำนวนชั้นตามแปลนด้านล่างเพื่อปรับยอดให้ตรงกับแบบ
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-amber-500/30">
+                    <div className="flex items-center gap-2">
+                      <label className="text-[11px] font-semibold text-amber-200 whitespace-nowrap">
+                        พื้นที่ใช้สอยจริง (ตร.ม.):
+                      </label>
+                      <input
+                        type="number"
+                        min={20}
+                        max={2000}
+                        value={manualAreaSqm === 0 ? '' : manualAreaSqm}
+                        placeholder="120"
+                        onChange={(e) => {
+                          const raw = e.target.value === '' ? 0 : parseInt(e.target.value, 10);
+                          const clean = isNaN(raw) ? 0 : Math.max(0, raw);
+                          setManualAreaSqm(clean);
+                          if (clean >= 20) {
+                            setAnalysisResult(buildHeuristicPlanResult(clean, manualFloors));
+                          }
+                        }}
+                        onBlur={() => {
+                          const safeArea = Math.max(20, manualAreaSqm || 120);
+                          if (safeArea !== manualAreaSqm) {
+                            setManualAreaSqm(safeArea);
+                            setAnalysisResult(buildHeuristicPlanResult(safeArea, manualFloors));
+                          }
+                        }}
+                        className="w-24 bg-slate-950 border border-amber-500/50 rounded-lg px-2.5 py-1 text-xs font-mono font-bold text-amber-300 focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-amber-200">จำนวนชั้น:</span>
+                      <div className="inline-flex rounded-lg bg-slate-950 p-0.5 border border-amber-500/40">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setManualFloors(1);
+                            setAnalysisResult(buildHeuristicPlanResult(manualAreaSqm, 1));
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition ${
+                            manualFloors === 1
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'text-amber-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          1 ชั้น
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setManualFloors(2);
+                            setAnalysisResult(buildHeuristicPlanResult(manualAreaSqm, 2));
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition ${
+                            manualFloors === 2
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'text-amber-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          2 ชั้น
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}

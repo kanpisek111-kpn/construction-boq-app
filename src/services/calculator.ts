@@ -2104,6 +2104,14 @@ export function scaleBOQByArea(
   const ratio = newAreaSqm / referenceAreaSqm;
 
   return currentItems.map(item => {
+    if ((Number(item.quantity) || 0) <= 0 && (!item.basePerSqm || item.basePerSqm <= 0)) {
+      return {
+        ...item,
+        quantity: 0,
+        basePerSqm: 0
+      };
+    }
+
     let newQty: number;
     if (typeof item.basePerSqm === 'number' && item.basePerSqm > 0) {
       newQty = item.basePerSqm * newAreaSqm;

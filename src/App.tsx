@@ -1,7 +1,7 @@
 import { exportBOQToExcel } from './services/excelExporter';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { BOQItem, ConstructionCategory, QuotationMeta, ProjectSaveState, PaymentMilestone, ProjectStatus, ActualExpenseItem, GanttTask } from './types';
-import { CATEGORY_LABELS, DEFAULT_STANDARD_BOQ, DEFAULT_BASE_AREA_SQM, DEFAULT_QUOTATION_META, DEFAULT_PAYMENT_MILESTONES, formatMilestonesToPaymentTerms } from './constants';
+import { CATEGORY_LABELS, DEFAULT_STANDARD_BOQ, DEFAULT_BASE_AREA_SQM, DEFAULT_QUOTATION_META, DEFAULT_PAYMENT_MILESTONES } from './constants';
 import { computeBOQSummary, scaleBOQByArea, generateSiteMaterialsProcurementList } from './services/calculator';
 import { ProjectDashboardView } from './components/ProjectDashboardView';
 import { BOQTable } from './components/BOQTable';
@@ -781,7 +781,7 @@ export default function App() {
     status?: ProjectStatus,
     regionId?: RegionalZoneId
   ) => {
-    if (licenseSession.tier === 'demo' && projects.length >= 1) {
+    if (!canAccessFeature('multi_projects', licenseSession.tier) && projects.length >= 1) {
       setUpgradeModalFeature('สร้างหลายโครงการไม่จำกัด (สิทธิ์ Pro)');
       return;
     }
@@ -795,17 +795,38 @@ export default function App() {
     const newProj = makeDefaultProject(
       name,
       area,
-      effectiveClientName || 'คุณสมศักดิ์ สุขเจริญ (เจ้าของโครงการ)',
-      clientPhone || '081-234-5678',
-      clientAddress || 'แปลงที่ 14 หมู่บ้านสุขนิเวศน์ ต.บางกรวย อ.บางกรวย จ.นนทบุรี',
+      effectiveClientName?.trim() || '-',
+      clientPhone?.trim() || '-',
+      clientAddress?.trim() || '-',
       status || 'draft',
       initRegional
     );
-    setProjects((prev) => {
-      const next = [...prev, newProj];
-      saveProjectsList(next);
-      return next;
-    });
+
+    const currentSnapshot: ProjectSaveState = {
+      id: activeProjectId,
+      version: '1.0',
+      savedAt: new Date().toISOString(),
+      projectName,
+      houseAreaSqm,
+      overheadPercent,
+      vatPercent,
+      items,
+      quotationMeta,
+      milestones,
+      projectStartDate,
+      projectEndDate,
+      customTasks: ganttTasks,
+      actualExpenses,
+      procurementCheckedItems,
+      status: activeProject?.status || 'draft',
+      regionalConfig: activeRegionalConfig
+    };
+    const nextProjects = [
+      ...projects.map((p) => (p.id === activeProjectId ? currentSnapshot : p)),
+      newProj
+    ];
+    setProjects(nextProjects);
+    saveProjectsList(nextProjects, setSaveStatusToast);
 
     // Switch to new project immediately
     setActiveProjectId(newProj.id);
@@ -903,33 +924,37 @@ export default function App() {
       return;
     }
     const isActive = id === activeProjectId;
-    setProjects((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      saveProjectsList(next, setSaveStatusToast);
-      if (isActive && next.length > 0) {
-        const first = next[0];
-        setActiveProjectId(first.id);
-        localStorage.setItem(ACTIVE_PROJECT_ID_KEY, first.id);
-        setProjectName(first.projectName);
-        setHouseAreaSqm(first.houseAreaSqm);
-        setAreaInputText(String(first.houseAreaSqm || 120));
-        try {
-          window.sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(first));
-        } catch {}
-        setOverheadPercent(first.overheadPercent ?? 7);
-        setVatPercent(first.vatPercent ?? 7);
-        setItems(first.items || DEFAULT_STANDARD_BOQ);
-        if (first.quotationMeta) setQuotationMeta(first.quotationMeta);
-        if (Array.isArray(first.milestones) && first.milestones.length > 0) setMilestones(first.milestones);
-        setProjectStartDate(first.projectStartDate || new Date().toISOString().split('T')[0]);
-        setProjectEndDate(first.projectEndDate || '');
-        setActualExpenses(Array.isArray(first.actualExpenses) ? first.actualExpenses.filter((e: any) => !e.id?.startsWith('exp-init-')) : []);
-        setProcurementCheckedItems(first.procurementCheckedItems || {});
-        setGanttTasks(Array.isArray(first.customTasks) ? first.customTasks : []);
-        setActiveRegionalConfig(normalizeProjectRegionalConfig(first.regionalConfig));
+    const next = projects.filter((p) => p.id !== id);
+    setProjects(next);
+    saveProjectsList(next, setSaveStatusToast);
+
+    if (isActive && next.length > 0) {
+      const first = next[0];
+      setActiveProjectId(first.id);
+      localStorage.setItem(ACTIVE_PROJECT_ID_KEY, first.id);
+      setProjectName(first.projectName);
+      setHouseAreaSqm(first.houseAreaSqm);
+      setAreaInputText(String(first.houseAreaSqm || 120));
+      try {
+        window.sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(first));
+      } catch {}
+      setOverheadPercent(first.overheadPercent ?? 7);
+      setVatPercent(first.vatPercent ?? 7);
+      setItems(first.items || DEFAULT_STANDARD_BOQ);
+      if (first.quotationMeta) setQuotationMeta(first.quotationMeta);
+      if (Array.isArray(first.milestones) && first.milestones.length > 0) {
+        setMilestones(first.milestones);
+      } else {
+        setMilestones(DEFAULT_PAYMENT_MILESTONES);
       }
-      return next;
-    });
+      setProjectStartDate(first.projectStartDate || new Date().toISOString().split('T')[0]);
+      setProjectEndDate(first.projectEndDate || '');
+      setActualExpenses(Array.isArray(first.actualExpenses) ? first.actualExpenses.filter((e: any) => !e.id?.startsWith('exp-init-')) : []);
+      setProcurementCheckedItems(first.procurementCheckedItems || {});
+      setGanttTasks(Array.isArray(first.customTasks) ? first.customTasks : []);
+      setActiveRegionalConfig(normalizeProjectRegionalConfig(first.regionalConfig));
+    }
+
     setSaveStatusToast('ลบโครงการเรียบร้อย ✓');
     setTimeout(() => setSaveStatusToast(''), 2500);
   };
@@ -951,7 +976,8 @@ export default function App() {
   const handleResetAllToZero = () => {
     setItems(prev => prev.map(item => ({
       ...item,
-      quantity: 0
+      quantity: 0,
+      basePerSqm: 0
     })));
     setIsResetZeroModalOpen(false);
     setSaveStatusToast('เซ็ตปริมาณงานเป็น 0 เรียบร้อย ✓');
@@ -1177,16 +1203,12 @@ export default function App() {
   };
   const handleSaveMilestones = (updatedMilestones: PaymentMilestone[]) => {
     setMilestones(updatedMilestones);
-    const formattedTerms = formatMilestonesToPaymentTerms(updatedMilestones, summary.grandTotal);
-    setQuotationMeta(prev => ({
-      ...prev,
-      paymentTerms: formattedTerms
-    }));
+    setQuotationMeta(prev => ({ ...prev, paymentTerms: '' }));
     setSaveStatusToast('อัปเดตงวดงานเรียบร้อย ✓');
     setTimeout(() => setSaveStatusToast(''), 3000);
   };
   const handleSaveProjectFile = async () => {
-    if (licenseSession.tier === 'demo') {
+    if (!canAccessFeature('project_files_json', licenseSession.tier)) {
       setUpgradeModalFeature('บันทึกไฟล์โครงการ (.json)');
       return;
     }
@@ -2119,7 +2141,7 @@ export default function App() {
         </div>
       </header>
       {/* Main Container */}
-      <div className="flex flex-col md:flex-row flex-1 overflow-y-auto md:overflow-hidden">
+      <div className="flex flex-col md:flex-row flex-1 min-h-0 min-w-0 overflow-y-auto md:overflow-hidden">
         {/* Left Side: Category Navigator & House Area Controls */}
         {activeMainTab === 'boq_estimate' && (
           <aside className="w-full md:w-72 border-b md:border-b-0 md:border-r border-slate-800 bg-slate-900/70 p-4 flex flex-col justify-between shrink-0 overflow-y-auto max-md:max-h-80">
@@ -2370,7 +2392,7 @@ export default function App() {
           </aside>
         )}
         {/* Middle/Center: Workspace */}
-        <main className="flex-1 overflow-y-auto p-0 bg-slate-950 flex flex-col">
+        <main className="flex-1 min-w-0 min-h-0 overflow-y-auto p-0 bg-slate-950 flex flex-col">
           {/* TAB 0: PROJECT DASHBOARD */}
           {activeMainTab === 'dashboard' && (
             <ProjectDashboardView
@@ -2395,7 +2417,7 @@ export default function App() {
           )}
           {/* TAB 1: BOQ ESTIMATE TABLE */}
           {activeMainTab === 'boq_estimate' && (
-            <div className="p-4 sm:p-6 flex flex-col gap-5 flex-1">
+            <div className="p-4 sm:p-6 flex flex-col gap-5 flex-1 min-w-0">
             <>
               {/* Summary Metric Cards */}
               <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">

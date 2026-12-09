@@ -16,6 +16,21 @@ interface GanttChartScheduleViewProps {
   onUpdateProjectEndDate?: (newDate: string) => void;
 }
 
+function parseSafeDate(dateStr?: string): Date {
+  if (dateStr && /^\d{4}-\d{2}-\d{2}/.test(dateStr.trim())) {
+    const d = new Date(dateStr);
+    if (!isNaN(d.getTime())) return d;
+  }
+  return new Date();
+}
+
+function formatIsoDateSafe(date: Date): string {
+  if (isNaN(date.getTime())) {
+    return new Date().toISOString().split('T')[0];
+  }
+  return date.toISOString().split('T')[0];
+}
+
 // สร้างงานก่อสร้างมาตรฐานอัตโนมัติตามเนื้องานของแต่ละงวด
 function generateDefaultGanttTasks(milestones: PaymentMilestone[]): GanttTask[] {
   const tasks: GanttTask[] = [];
@@ -59,7 +74,7 @@ export const GanttChartScheduleView: React.FC<GanttChartScheduleViewProps> = ({
   onUpdateProjectEndDate
 }) => {
   const [projectStartDate, setProjectStartDate] = useState<string>(
-    initialStartDate || new Date().toISOString().split('T')[0]
+    formatIsoDateSafe(parseSafeDate(initialStartDate))
   );
   const [viewZoom, setViewZoom] = useState<'day' | 'week' | 'month'>('week');
   const [activeMilestoneFilter, setActiveMilestoneFilter] = useState<'all' | number>('all');
@@ -70,8 +85,8 @@ export const GanttChartScheduleView: React.FC<GanttChartScheduleViewProps> = ({
 
   // Sync when project or initial dates change externally
   React.useEffect(() => {
-    if (initialStartDate) {
-      setProjectStartDate(initialStartDate);
+    if (initialStartDate && !isNaN(new Date(initialStartDate).getTime())) {
+      setProjectStartDate(formatIsoDateSafe(parseSafeDate(initialStartDate)));
     }
   }, [initialStartDate, projectName]);
 
@@ -93,21 +108,27 @@ export const GanttChartScheduleView: React.FC<GanttChartScheduleViewProps> = ({
 
   // คำนวณวันสิ้นสุดโครงการ
   const projectEndDate = useMemo(() => {
-    if (initialEndDate) return initialEndDate;
-    const d = new Date(projectStartDate);
+    if (initialEndDate && !isNaN(new Date(initialEndDate).getTime())) {
+      return formatIsoDateSafe(parseSafeDate(initialEndDate));
+    }
+    const d = parseSafeDate(projectStartDate);
     d.setDate(d.getDate() + totalProjectDays);
-    return d.toISOString().split('T')[0];
+    return formatIsoDateSafe(d);
   }, [projectStartDate, totalProjectDays, initialEndDate]);
 
   // Handler: เมื่อผู้ใช้แก้วันเริ่มโครงการ
   const handleStartDateChange = (newStartDate: string) => {
+    if (!newStartDate) return;
+    const parsed = new Date(newStartDate);
+    if (isNaN(parsed.getTime())) return;
+
     setProjectStartDate(newStartDate);
     if (onUpdateProjectStartDate) {
       onUpdateProjectStartDate(newStartDate);
     }
-    const d = new Date(newStartDate);
+    const d = parseSafeDate(newStartDate);
     d.setDate(d.getDate() + totalProjectDays);
-    const calculatedEnd = d.toISOString().split('T')[0];
+    const calculatedEnd = formatIsoDateSafe(d);
     if (onUpdateProjectEndDate) {
       onUpdateProjectEndDate(calculatedEnd);
     }
@@ -116,8 +137,9 @@ export const GanttChartScheduleView: React.FC<GanttChartScheduleViewProps> = ({
   // Handler: เมื่อผู้ใช้แก้วันสิ้นสุดโครงการโดยตรง
   const handleEndDateChange = (newEndDate: string) => {
     if (!newEndDate) return;
-    const startObj = new Date(projectStartDate);
+    const startObj = parseSafeDate(projectStartDate);
     const endObj = new Date(newEndDate);
+    if (isNaN(endObj.getTime())) return;
     const diffTime = endObj.getTime() - startObj.getTime();
     const newTotalDays = Math.max(1, Math.round(diffTime / (1000 * 60 * 60 * 24)));
 
@@ -158,9 +180,9 @@ export const GanttChartScheduleView: React.FC<GanttChartScheduleViewProps> = ({
   // Handler: เมื่อผู้ใช้แก้จำนวนวันทำงานรวมโดยตรง
   const handleTotalDaysChange = (newDays: number) => {
     const cleanDays = Math.max(1, newDays);
-    const d = new Date(projectStartDate);
+    const d = parseSafeDate(projectStartDate);
     d.setDate(d.getDate() + cleanDays);
-    const newEnd = d.toISOString().split('T')[0];
+    const newEnd = formatIsoDateSafe(d);
     handleEndDateChange(newEnd);
   };
 
@@ -173,10 +195,10 @@ export const GanttChartScheduleView: React.FC<GanttChartScheduleViewProps> = ({
       const endDay = dayAcc + duration;
       dayAcc = endDay;
 
-      const startDateObj = new Date(projectStartDate);
+      const startDateObj = parseSafeDate(projectStartDate);
       startDateObj.setDate(startDateObj.getDate() + startDay);
 
-      const endDateObj = new Date(projectStartDate);
+      const endDateObj = parseSafeDate(projectStartDate);
       endDateObj.setDate(endDateObj.getDate() + endDay);
 
       return {
@@ -184,8 +206,8 @@ export const GanttChartScheduleView: React.FC<GanttChartScheduleViewProps> = ({
         startDay,
         endDay,
         duration,
-        startDateStr: startDateObj.toISOString().split('T')[0],
-        endDateStr: endDateObj.toISOString().split('T')[0]
+        startDateStr: formatIsoDateSafe(startDateObj),
+        endDateStr: formatIsoDateSafe(endDateObj)
       };
     });
   }, [milestones, projectStartDate]);
@@ -196,7 +218,7 @@ export const GanttChartScheduleView: React.FC<GanttChartScheduleViewProps> = ({
     if (viewZoom === 'day') {
       const step = Math.max(1, Math.ceil(totalProjectDays / 40));
       for (let day = 0; day <= totalProjectDays; day += step) {
-        const curDate = new Date(projectStartDate);
+        const curDate = parseSafeDate(projectStartDate);
         curDate.setDate(curDate.getDate() + day);
         cols.push({
           label: `D+${day}`,
@@ -208,7 +230,7 @@ export const GanttChartScheduleView: React.FC<GanttChartScheduleViewProps> = ({
       const weeksCount = Math.ceil(totalProjectDays / 7) + 1;
       for (let w = 0; w < weeksCount; w++) {
         const dayOffset = w * 7;
-        const curDate = new Date(projectStartDate);
+        const curDate = parseSafeDate(projectStartDate);
         curDate.setDate(curDate.getDate() + dayOffset);
         cols.push({
           label: `W${w + 1}`,
@@ -221,7 +243,7 @@ export const GanttChartScheduleView: React.FC<GanttChartScheduleViewProps> = ({
       const monthsCount = Math.ceil(totalProjectDays / 30) + 1;
       for (let m = 0; m < monthsCount; m++) {
         const dayOffset = m * 30;
-        const curDate = new Date(projectStartDate);
+        const curDate = parseSafeDate(projectStartDate);
         curDate.setDate(curDate.getDate() + dayOffset);
         cols.push({
           label: `เดือน ${m + 1}`,
@@ -277,9 +299,9 @@ export const GanttChartScheduleView: React.FC<GanttChartScheduleViewProps> = ({
 
       csv += '\nลำดับงาน,งวดงาน,ชื่องานก่อสร้าง (Task),เริ่มวันที่ (วันนับจากเริ่ม),ระยะเวลา (วัน),ความคืบหน้า (%),ผู้รับผิดชอบ\n';
       tasks.forEach((t, i) => {
-        const taskStartDate = new Date(projectStartDate);
+        const taskStartDate = parseSafeDate(projectStartDate);
         taskStartDate.setDate(taskStartDate.getDate() + t.startDayOffset);
-        csv += `${i + 1},งวดที่ ${t.milestoneNumber},"${t.name.replace(/"/g, '""')}","${taskStartDate.toISOString().split('T')[0]} (D+${t.startDayOffset})",${t.durationDays},${t.progressPercent}%,"${t.assignedContractor || '-'}"\n`;
+        csv += `${i + 1},งวดที่ ${t.milestoneNumber},"${t.name.replace(/"/g, '""')}","${formatIsoDateSafe(taskStartDate)} (D+${t.startDayOffset})",${t.durationDays},${t.progressPercent}%,"${t.assignedContractor || '-'}"\n`;
       });
 
       const base64 = btoa(unescape(encodeURIComponent(csv)));
