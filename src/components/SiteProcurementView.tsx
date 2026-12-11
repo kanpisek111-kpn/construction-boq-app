@@ -481,10 +481,10 @@ export const SiteProcurementView: React.FC<SiteProcurementViewProps> = ({
         </div>
 
         {/* Scrollable Table Content */}
-        <div className="overflow-x-auto flex-1">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-slate-800 text-[11px] text-slate-400 bg-slate-950/60 uppercase tracking-wider">
+        <div className="overflow-x-auto overflow-y-auto max-h-[65vh] overscroll-x-contain boq-table-scroll flex-1">
+          <table className="w-full min-w-[980px] text-left border-collapse text-xs">
+            <thead className="sticky top-0 z-10 bg-slate-950 shadow-[0_1px_0_0_rgba(30,41,59,1)]">
+              <tr className="border-b border-slate-800 text-[11px] text-slate-400 uppercase tracking-wider">
                 <th className="py-3 px-3 w-10 text-center">ตรวจ</th>
                 <th className="py-3 px-3 min-w-[200px]">ชื่อวัสดุสั่งซื้อ</th>
                 <th className="py-3 px-3 min-w-[240px]">สเปก / ขนาด / ข้อมูลคำนวณกล่อง</th>

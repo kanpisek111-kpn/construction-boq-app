@@ -500,10 +500,10 @@ export const ActualCostTrackerView: React.FC<ActualCostTrackerViewProps> = ({
           </span>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="bg-slate-950/80 text-slate-400 border-b border-slate-800">
+        <div className="overflow-x-auto overflow-y-auto max-h-[55vh] overscroll-x-contain boq-table-scroll">
+          <table className="w-full min-w-[760px] text-left text-xs border-collapse">
+            <thead className="sticky top-0 z-10 bg-slate-950 shadow-[0_1px_0_0_rgba(30,41,59,1)]">
+              <tr className="text-slate-400 border-b border-slate-800">
                 <th className="py-3 px-4 w-48">หมวดหมู่งาน</th>
                 <th className="py-3 px-3 text-right">งบประมาณ BOQ</th>
                 <th className="py-3 px-3 text-right">จ่ายจริงสะสม</th>
@@ -644,10 +644,10 @@ export const ActualCostTrackerView: React.FC<ActualCostTrackerViewProps> = ({
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-950/80 text-slate-400 border-b border-slate-800">
+          <div className="overflow-x-auto overflow-y-auto max-h-[55vh] overscroll-x-contain boq-table-scroll">
+            <table className="w-full min-w-[820px] text-left text-xs border-collapse">
+              <thead className="sticky top-0 z-10 bg-slate-950 shadow-[0_1px_0_0_rgba(30,41,59,1)]">
+                <tr className="text-slate-400 border-b border-slate-800">
                   <th className="py-2.5 px-3 w-28">วันที่</th>
                   <th className="py-2.5 px-3">หมวดงาน</th>
                   <th className="py-2.5 px-3">ประเภท</th>

@@ -836,7 +836,9 @@ export const ProjectDashboardView: React.FC<ProjectDashboardViewProps> = ({
               <div className="flex flex-col gap-0.5">
                 <span className="text-slate-400">วันที่สำรองข้อมูล</span>
                 <span className="font-semibold text-white font-mono">
-                  {pendingBackupRestore.exportedAt ? new Date(pendingBackupRestore.exportedAt).toLocaleDateString('th-TH', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
+                  {pendingBackupRestore.exportedAt && !isNaN(new Date(pendingBackupRestore.exportedAt).getTime())
+                    ? new Date(pendingBackupRestore.exportedAt).toLocaleDateString('th-TH', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+                    : '—'}
                 </span>
               </div>
               <div className="flex flex-col gap-0.5">

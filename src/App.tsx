@@ -206,6 +206,119 @@ export default function App() {
   // Auto-save feedback state
   const [lastAutoSavedTime, setLastAutoSavedTime] = useState<string>('');
   const [saveStatusToast, setSaveStatusToast] = useState<string>('');
+
+  // Undo / Redo history for BOQ table & estimate edits
+  interface BOQUndoSnapshot {
+    items: BOQItem[];
+    houseAreaSqm: number;
+    overheadPercent: number;
+    vatPercent: number;
+    label: string;
+  }
+  const MAX_UNDO_HISTORY = 30;
+  const [undoStack, setUndoStack] = useState<BOQUndoSnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<BOQUndoSnapshot[]>([]);
+  const lastEditCoalesceRef = useRef<{ key: string; at: number } | null>(null);
+
+  const clearUndoHistory = () => {
+    setUndoStack([]);
+    setRedoStack([]);
+    lastEditCoalesceRef.current = null;
+  };
+
+  const pushUndoSnapshot = (label: string, coalesceKey?: string) => {
+    const now = Date.now();
+    if (
+      coalesceKey &&
+      lastEditCoalesceRef.current &&
+      lastEditCoalesceRef.current.key === coalesceKey &&
+      now - lastEditCoalesceRef.current.at < 1200
+    ) {
+      lastEditCoalesceRef.current.at = now;
+      return;
+    }
+    lastEditCoalesceRef.current = coalesceKey ? { key: coalesceKey, at: now } : null;
+    const snapshot: BOQUndoSnapshot = {
+      items: items.map(i => ({ ...i })),
+      houseAreaSqm,
+      overheadPercent,
+      vatPercent,
+      label
+    };
+    setUndoStack(prev => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), snapshot]);
+    setRedoStack([]);
+  };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const target = undoStack[undoStack.length - 1];
+    const currentSnapshot: BOQUndoSnapshot = {
+      items: items.map(i => ({ ...i })),
+      houseAreaSqm,
+      overheadPercent,
+      vatPercent,
+      label: target.label
+    };
+    setUndoStack(prev => prev.slice(0, -1));
+    setRedoStack(prev => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), currentSnapshot]);
+    lastEditCoalesceRef.current = null;
+
+    setItems(target.items.map(i => ({ ...i })));
+    setHouseAreaSqm(target.houseAreaSqm);
+    setAreaInputText(String(target.houseAreaSqm || 120));
+    setOverheadPercent(target.overheadPercent);
+    setVatPercent(target.vatPercent);
+    setSaveStatusToast(`↩️ ย้อนกลับ: ${target.label}`);
+    setTimeout(() => setSaveStatusToast(''), 2500);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const target = redoStack[redoStack.length - 1];
+    const currentSnapshot: BOQUndoSnapshot = {
+      items: items.map(i => ({ ...i })),
+      houseAreaSqm,
+      overheadPercent,
+      vatPercent,
+      label: target.label
+    };
+    setRedoStack(prev => prev.slice(0, -1));
+    setUndoStack(prev => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), currentSnapshot]);
+    lastEditCoalesceRef.current = null;
+
+    setItems(target.items.map(i => ({ ...i })));
+    setHouseAreaSqm(target.houseAreaSqm);
+    setAreaInputText(String(target.houseAreaSqm || 120));
+    setOverheadPercent(target.overheadPercent);
+    setVatPercent(target.vatPercent);
+    setSaveStatusToast(`↪️ ทำซ้ำ: ${target.label}`);
+    setTimeout(() => setSaveStatusToast(''), 2500);
+  };
+
+  // Keyboard shortcuts: Ctrl+Z (Undo) / Ctrl+Y or Ctrl+Shift+Z (Redo) on BOQ tab
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (activeMainTab !== 'boq_estimate') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'z' && !e.shiftKey) {
+          if (undoStack.length > 0) {
+            e.preventDefault();
+            handleUndo();
+          }
+        } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+          if (redoStack.length > 0) {
+            e.preventDefault();
+            handleRedo();
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
   // Confirmation Modal for Resetting Quantities to 0
   const [isResetZeroModalOpen, setIsResetZeroModalOpen] = useState<boolean>(false);
   // Modals for each construction category & Milestones
@@ -274,6 +387,7 @@ export default function App() {
   };
 
   const handleInsertPriceBookItem = (item: BOQItem) => {
+    pushUndoSnapshot(`ดึงรายการ "${item.name}" จากคลังราคา`);
     setItems(prev => [...prev, item]);
     if (selectedCategory !== 'all' && selectedCategory !== item.category) {
       setSelectedCategory('all');
@@ -768,6 +882,7 @@ export default function App() {
 
     setSelectedCategory('all');
     setBoqSearchQuery('');
+    clearUndoHistory();
     setSaveStatusToast(`เปิดโครงการ "${target.projectName}" เรียบร้อย ✓`);
     setTimeout(() => setSaveStatusToast(''), 3000);
   };
@@ -848,6 +963,7 @@ export default function App() {
     setProcurementCheckedItems({});
     setGanttTasks([]);
     setActiveRegionalConfig(initRegional);
+    clearUndoHistory();
 
     setActiveMainTab('boq_estimate');
     setSaveStatusToast(`สร้างโครงการ "${newProj.projectName}" เรียบร้อย ✓`);
@@ -978,6 +1094,7 @@ export default function App() {
       setProcurementCheckedItems(first.procurementCheckedItems || {});
       setGanttTasks(Array.isArray(first.customTasks) ? first.customTasks : []);
       setActiveRegionalConfig(normalizeProjectRegionalConfig(first.regionalConfig));
+      clearUndoHistory();
     }
 
     setSaveStatusToast('ลบโครงการเรียบร้อย ✓');
@@ -987,6 +1104,8 @@ export default function App() {
   // ปรับสเกลปริมาณงานทุกรายการใน BOQ ตามพื้นที่บ้าน
   const handleAreaChange = (newArea: number) => {
     const targetArea = Math.max(10, newArea);
+    if (targetArea === houseAreaSqm) return;
+    pushUndoSnapshot(`ปรับพื้นที่บ้านเป็น ${targetArea} ตร.ม.`, 'house_area');
     setHouseAreaSqm(targetArea);
     setAreaInputText(String(targetArea));
     setItems(prev => scaleBOQByArea(prev, targetArea, houseAreaSqm || DEFAULT_BASE_AREA_SQM));
@@ -999,6 +1118,7 @@ export default function App() {
   };
   // เซ็ต 0 ปริมาณงานทั้งหมดใน BOQ เพื่อเริ่มใหม่
   const handleResetAllToZero = () => {
+    pushUndoSnapshot('เซ็ตปริมาณงานทั้งหมดเป็น 0');
     setItems(prev => prev.map(item => ({
       ...item,
       quantity: 0,
@@ -1010,6 +1130,7 @@ export default function App() {
   };
   // รีเซ็ตกลับเป็นค่าเริ่มต้นมาตรฐาน (120 ตร.ม.)
   const handleResetToDefaultStandard = () => {
+    pushUndoSnapshot('รีเซ็ตกลับค่ามาตรฐาน 120 ตร.ม.');
     setHouseAreaSqm(120);
     setAreaInputText('120');
     setItems(DEFAULT_STANDARD_BOQ);
@@ -1041,6 +1162,18 @@ export default function App() {
     );
   }, [items, boqSearchQuery]);
   const handleUpdateItem = (id: string, updated: Partial<BOQItem>) => {
+    const targetItem = items.find(i => i.id === id);
+    const editedFields = Object.keys(updated).sort().join(',');
+    const fieldLabel =
+      'quantity' in updated ? 'แก้ไขปริมาณ' :
+      'materialUnitPrice' in updated ? 'แก้ไขค่าของ' :
+      'laborUnitPrice' in updated ? 'แก้ไขค่าแรง' :
+      'wastePercent' in updated ? 'แก้ไข % เผื่อเศษ' :
+      'name' in updated ? 'แก้ไขชื่อรายการ' :
+      'spec' in updated ? 'แก้ไขสเปก' :
+      'แก้ไขรายการ';
+    pushUndoSnapshot(`${fieldLabel}${targetItem?.name ? ` "${targetItem.name.slice(0, 24)}"` : ''}`, `edit:${id}:${editedFields}`);
+
     setItems(prev => prev.map(item => {
       if (item.id !== id) return item;
       const nextItem = { ...item, ...updated };
@@ -1069,9 +1202,12 @@ export default function App() {
     }));
   };
   const handleDeleteItem = (id: string) => {
+    const targetItem = items.find(i => i.id === id);
+    pushUndoSnapshot(`ลบรายการ${targetItem?.name ? ` "${targetItem.name.slice(0, 24)}"` : ''}`);
     setItems(prev => prev.filter(item => item.id !== id));
   };
   const handleAddItem = (category: ConstructionCategory) => {
+    pushUndoSnapshot('เพิ่มแถวรายการใหม่');
     let newItem: BOQItem = {
       id: `custom-${Date.now()}`,
       category,
@@ -1092,6 +1228,7 @@ export default function App() {
     setTimeout(() => setSaveStatusToast(''), 2500);
   };
   const handleMergeNewItems = (newItems: BOQItem[]) => {
+    pushUndoSnapshot(`เพิ่มวัสดุ ${newItems.length} รายการ`);
     const finalItems = priceBookConfig.autoApplyToNewItems 
       ? applyPriceBookToItems(newItems, priceBookConfig) 
       : newItems;
@@ -1101,6 +1238,7 @@ export default function App() {
   };
 
   const handleMergePlanItems = (newItems: BOQItem[], mode: 'replace' | 'append' = 'replace') => {
+    pushUndoSnapshot(mode === 'replace' ? 'สแกนแปลนสร้าง BOQ ใหม่' : `เพิ่มรายการจากสแกนแปลน (${newItems.length} รายการ)`);
     const finalItems = priceBookConfig.autoApplyToNewItems 
       ? applyPriceBookToItems(newItems, priceBookConfig) 
       : newItems;
@@ -1115,6 +1253,7 @@ export default function App() {
   };
 
   const handleApplyCategoryItems = (newItems: BOQItem[], replaceCategory?: ConstructionCategory | ConstructionCategory[]) => {
+    pushUndoSnapshot(`อัปเดตคำนวณหมวดงาน (${newItems.length} รายการ)`);
     const finalItems = priceBookConfig.autoApplyToNewItems 
       ? applyPriceBookToItems(newItems, priceBookConfig) 
       : newItems;
@@ -1183,6 +1322,7 @@ export default function App() {
   };
 
   const handleApplyStairItems = (newItems: BOQItem[]) => {
+    pushUndoSnapshot(`อัปเดตงานบันได (${newItems.length} รายการ)`);
     const finalItems = priceBookConfig.autoApplyToNewItems 
       ? applyPriceBookToItems(newItems, priceBookConfig) 
       : newItems;
@@ -1195,6 +1335,7 @@ export default function App() {
   };
 
   const handleApplyCeilingItems = (newItems: BOQItem[]) => {
+    pushUndoSnapshot(`อัปเดตงานฝ้าเพดาน (${newItems.length} รายการ)`);
     const finalItems = priceBookConfig.autoApplyToNewItems 
       ? applyPriceBookToItems(newItems, priceBookConfig) 
       : newItems;
@@ -1212,6 +1353,7 @@ export default function App() {
   };
 
   const handleApplyPaintItems = (newItems: BOQItem[]) => {
+    pushUndoSnapshot(`อัปเดตงานสี (${newItems.length} รายการ)`);
     const finalItems = priceBookConfig.autoApplyToNewItems 
       ? applyPriceBookToItems(newItems, priceBookConfig) 
       : newItems;
@@ -1339,6 +1481,7 @@ export default function App() {
           setProcurementCheckedItems(cleanProject.procurementCheckedItems || {});
           setGanttTasks(cleanProject.customTasks || []);
           setActiveRegionalConfig(cleanRegional);
+          clearUndoHistory();
 
           setProjects(prev => {
             const exists = prev.some(p => p.id === cleanProject.id);
@@ -1506,6 +1649,7 @@ export default function App() {
       setProcurementCheckedItems(targetActive.procurementCheckedItems || {});
       setGanttTasks(targetActive.customTasks || []);
       setActiveRegionalConfig(normalizeProjectRegionalConfig(targetActive.regionalConfig));
+      clearUndoHistory();
 
       if (typeof backup.isDaylightMode === 'boolean') {
         setIsDaylightMode(backup.isDaylightMode);
@@ -2395,7 +2539,11 @@ export default function App() {
                   min="0"
                   max="20"
                   value={overheadPercent}
-                  onChange={(e) => setOverheadPercent(parseInt(e.target.value) || 0)}
+                  onChange={(e) => {
+                    const nextVal = parseInt(e.target.value) || 0;
+                    pushUndoSnapshot(`ปรับค่าดำเนินการ/กำไรเป็น ${nextVal}%`, 'overhead_percent');
+                    setOverheadPercent(nextVal);
+                  }}
                   className="w-full accent-amber-400 cursor-pointer"
                 />
               </div>
@@ -2409,7 +2557,11 @@ export default function App() {
                   min="0"
                   max="10"
                   value={vatPercent}
-                  onChange={(e) => setVatPercent(parseInt(e.target.value) || 0)}
+                  onChange={(e) => {
+                    const nextVal = parseInt(e.target.value) || 0;
+                    pushUndoSnapshot(`ปรับ VAT เป็น ${nextVal}%`, 'vat_percent');
+                    setVatPercent(nextVal);
+                  }}
                   className="w-full accent-indigo-400 cursor-pointer"
                 />
               </div>
@@ -2562,22 +2714,62 @@ export default function App() {
                   </button>
                 </div>
               </div>
-              {/* BOQ Search Bar & Count */}
+              {/* BOQ Search Bar, Undo/Redo & Count */}
               <div className="flex items-center justify-between flex-wrap gap-3 bg-slate-900/60 p-2.5 rounded-xl border border-slate-800">
-                <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 w-72 focus-within:border-indigo-400 transition">
-                  <span className="material-symbols-outlined text-slate-500 text-sm">search</span>
-                  <input
-                    type="text"
-                    placeholder="ค้นหาชื่อวัสดุ สเปก หรือหน่วยใน BOQ..."
-                    value={boqSearchQuery}
-                    onChange={(e) => setBoqSearchQuery(e.target.value)}
-                    className="bg-transparent text-xs text-white focus:outline-none w-full"
-                  />
-                  {boqSearchQuery && (
-                    <button onClick={() => setBoqSearchQuery('')} className="text-slate-500 hover:text-white">
-                      <span className="material-symbols-outlined text-xs">close</span>
+                <div className="flex items-center gap-2 flex-wrap flex-1 min-w-[220px]">
+                  <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 w-full sm:w-72 focus-within:border-indigo-400 transition">
+                    <span className="material-symbols-outlined text-slate-500 text-sm">search</span>
+                    <input
+                      type="text"
+                      placeholder="ค้นหาชื่อวัสดุ สเปก หรือหน่วยใน BOQ..."
+                      value={boqSearchQuery}
+                      onChange={(e) => setBoqSearchQuery(e.target.value)}
+                      className="bg-transparent text-xs text-white focus:outline-none w-full"
+                    />
+                    {boqSearchQuery && (
+                      <button onClick={() => setBoqSearchQuery('')} className="text-slate-500 hover:text-white">
+                        <span className="material-symbols-outlined text-xs">close</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Undo / Redo Buttons */}
+                  <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+                    <button
+                      type="button"
+                      onClick={handleUndo}
+                      disabled={undoStack.length === 0}
+                      title={
+                        undoStack.length > 0
+                          ? `ย้อนกลับ: ${undoStack[undoStack.length - 1].label} (Ctrl+Z)`
+                          : 'ยังไม่มีรายการให้ย้อนกลับ (Ctrl+Z)'
+                      }
+                      className="px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 text-amber-300 hover:bg-slate-800 disabled:text-slate-600 disabled:hover:bg-transparent disabled:cursor-not-allowed transition"
+                    >
+                      <span className="material-symbols-outlined text-sm">undo</span>
+                      <span>ย้อนกลับ</span>
+                      {undoStack.length > 0 && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300">
+                          {undoStack.length}
+                        </span>
+                      )}
                     </button>
-                  )}
+                    <div className="w-px h-4 bg-slate-800" />
+                    <button
+                      type="button"
+                      onClick={handleRedo}
+                      disabled={redoStack.length === 0}
+                      title={
+                        redoStack.length > 0
+                          ? `ทำซ้ำ: ${redoStack[redoStack.length - 1].label} (Ctrl+Y)`
+                          : 'ยังไม่มีรายการให้ทำซ้ำ (Ctrl+Y)'
+                      }
+                      className="px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1 text-slate-300 hover:bg-slate-800 disabled:text-slate-600 disabled:hover:bg-transparent disabled:cursor-not-allowed transition"
+                    >
+                      <span className="material-symbols-outlined text-sm">redo</span>
+                      <span className="hidden sm:inline">ทำซ้ำ</span>
+                    </button>
+                  </div>
                 </div>
                 <div className="flex items-center gap-3 text-xs text-slate-400 font-mono">
                   <span>แสดง <strong>{displayedItems.length}</strong> จากทั้งหมด {items.length} รายการ</span>
@@ -2601,7 +2793,7 @@ export default function App() {
           )}
           {/* TAB 2: สรุปรายการวัสดุที่ต้องใช้รวมทั้งหมด */}
           {activeMainTab === 'site_procurement' && (
-            <div className="p-4 sm:p-6 flex-1">
+            <div className="p-4 sm:p-6 flex-1 min-w-0">
               <SiteProcurementView
               items={siteMaterialItems}
               projectName={projectName}
@@ -2617,7 +2809,7 @@ export default function App() {
           )}
           {/* TAB 3: แผนงาน Gantt Chart */}
           {activeMainTab === 'gantt_schedule' && (
-            <div className="p-4 sm:p-6 flex-1">
+            <div className="p-4 sm:p-6 flex-1 min-w-0">
               <GanttChartScheduleView
               milestones={milestones}
               projectName={projectName}
@@ -2634,7 +2826,7 @@ export default function App() {
           )}
           {/* TAB 4: คุมต้นทุนจริง vs BOQ ป้องกันขาดทุน */}
           {activeMainTab === 'actual_cost_tracker' && (
-            <div className="flex-1 flex flex-col min-h-0 overflow-y-auto">
+            <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto">
               <ActualCostTrackerView
                 items={items}
                 overheadPercent={overheadPercent}
@@ -2844,13 +3036,17 @@ export default function App() {
         overheadPercent={overheadPercent}
         vatPercent={vatPercent}
         projectName={projectName}
-        onApplyFixes={(updatedItems) => setItems(updatedItems)}
+        onApplyFixes={(updatedItems) => {
+          pushUndoSnapshot('แก้ไขรายการอัตโนมัติ (AI Sanity Check)');
+          setItems(updatedItems);
+        }}
       />
       <QuickBOQWizardModal
         isOpen={isQuickWizardOpen}
         onClose={() => setIsQuickWizardOpen(false)}
         currentHouseAreaSqm={houseAreaSqm}
         onApplyBOQ={(newItems, name, area) => {
+          pushUndoSnapshot(`สร้าง BOQ ด่วน (${name})`);
           const finalItems = priceBookConfig.autoApplyToNewItems 
             ? applyPriceBookToItems(newItems, priceBookConfig) 
             : newItems;
@@ -2884,6 +3080,7 @@ export default function App() {
         onSaveConfig={handleSavePriceBookConfig}
         currentBOQItems={items}
         onApplyToBOQ={(updatedItems) => {
+          pushUndoSnapshot('ปรับราคาทั้งตารางตามฐานภูมิภาค');
           setItems(updatedItems);
           setSaveStatusToast('ปรับปรุงราคาทั้งตาราง BOQ ตามฐานภูมิภาคสำเร็จแล้ว ✓');
           setTimeout(() => setSaveStatusToast(''), 3000);

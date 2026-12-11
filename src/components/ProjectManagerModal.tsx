@@ -81,6 +81,7 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
     if (!isoStr) return '—';
     try {
       const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return '—';
       return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     } catch {
       return '—';
